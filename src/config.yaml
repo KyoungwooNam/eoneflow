@@ -1,0 +1,206 @@
+# NGS Pipeline Configuration for Hematologic Cancer Analysis
+
+# Tool commands - use Docker image if use_docker is true, otherwise use command
+tools:
+  fastp:
+    command: "fastp"  # Host command
+    docker_image: "biocontainers/fastp:v0.20.1_cv1"  # Docker image
+    use_docker: false  # Set to true to use Docker
+  
+  bwa:
+    command: "bwa"
+    docker_image: "biocontainers/bwa:v0.7.17_cv1"
+    use_docker: false
+  
+  samtools:
+    command: "samtools"
+    docker_image: "biocontainers/samtools:v1.9-4-deb_cv1"
+    use_docker: false
+  
+  gatk:
+    command: "gatk"
+    jar_path: ""  # Path to gatk.jar if using GATK 3.x
+    docker_image: "broadinstitute/gatk:4.4.0.0"
+    use_docker: false
+  
+  umi_tools:
+    command: "umi_tools"
+    docker_image: "quay.io/biocontainers/umi_tools:1.1.4--pyhdfd78af_0"
+    use_docker: false
+  
+  fgbio:
+    command: "fgbio"
+    docker_image: "ghcr.io/tgen/containers/fgbio:2.0.2-23082819"
+    use_docker: false
+
+  varscan2:
+    command: "varscan2"
+    docker_image: "getwilds/varscan:2.4.6"
+    use_docker: false
+
+  bam-readcount:
+    command: "bam-readcount"
+    docker_image: "mgibio/bam-readcount:1.0.1"
+    use_docker: false
+
+  manta:
+    command: "manta"
+    docker_image: "getwilds/manta:1.6.0"
+    use_docker: false
+
+  strelka2:
+    command: "strelka2"
+    docker_image: "biocontainers/strelka:v2.9.7_cv2"
+    use_docker: false
+  
+  bcftools:
+    command: "bcftools"
+    docker_image: "staphb/bcftools:1.23"
+    use_docker: true  # 호스트 libcrypto 호환 문제로 Docker 사용
+  
+  pindel:
+    command: "pindel"
+    docker_image: "shuangbroad/pindel:v0.2.5b8"
+    use_docker: false
+  
+  cnvkit:
+    command: "cnvkit.py"
+    docker_image: "etal/cnvkit:0.9.11"
+    use_docker: false
+  
+  python:
+    command: "python3"
+    docker_image: "python:3.9"
+    use_docker: false
+
+  art-deco:
+    command: "art-deco"
+    docker_image: "main01:5000/art-deco:v1.1"
+    use_docker: false
+
+  vep:
+    command: "vep"
+    docker_image: "ensemblorg/ensembl-vep:release_115.2"
+    use_docker: false
+  
+  nirvana:
+    path: "/opt/dragen/4.4.6/share/nirvana/Nirvana"  # Nirvana 실행 파일 경로
+    cache_version: "251125"  # Nirvana cache 버전
+    cache_base: "/staging/illumina"  # Nirvana cache 기본 경로
+    nodelist: "dragen01"  # Nirvana 전용 SLURM nodelist (dragen01에서만 실행 가능)
+    partition: "dragen"  # Nirvana 전용 SLURM partition (dragen 파티션 사용)
+
+  spliceai:
+    version: 'v1.3.1'
+    description: 'SpliceAI_pred : SpliceAI (v1.3) predicted effect on splicing. These include delta scores (DS) and delta positions (DP) for acceptor gain (AG), acceptor loss (AL), donor gain (DG), and donor loss (DL).'
+    release_date: '2020-03-07'    
+    docker_image: 'main01:5000/spliceai:v1.3.1'
+    use_docker: false
+  
+  flt3_itd_ext:
+    docker_image: 'main01:5000/flt3_itd_ext:latest'
+    use_docker: true
+  
+  verifybamid:
+    docker_image: 'main01:5000/verifybamid:latest'
+    use_docker: true
+
+  art_deco:
+    version: 'v1.1'
+    description: 'ART-DECO: A tool for detecting contamination in long-read sequencing data'
+    release_date: '2018-10-12'
+    docker_image: 'nkw0228/artdeco:v1.1'
+    use_docker: true
+    scripts_path: '/Storage01/Tools/ART-DeCo/scripts'  # ART-DeCo Perl scripts directory
+    threshold: 50  # ART-DeCo contamination threshold
+
+  deepsomatic:
+    docker_image: 'google/deepsomatic:1.9.0'
+    use_docker: true
+
+  bedtools:
+    docker_image: 'biocontainers/bedtools:v2.27.1dfsg-4-deb_cv1'
+    use_docker: true
+
+# Reference genome and resources
+# All reference files should be placed in the reference/ directory
+reference:
+  base_dir: "reference"  # Base directory for all reference files (relative to project root)  
+  genome_fasta: "giab/hs37d5.fa"  # Genome FASTA filename (GATK Best Practices에서 사용)
+  genome_index: "giab/hs37d5.fa.bwt"  # BWA index filename (base name)
+  genome_dict: "giab/hs37d5.dict"  # Genome dictionary filename
+  gnomad_vcf_file: "gatk-best-practices/af-only-gnomad.raw.sites.vcf"  # gnomAD VCF filename (GATK용)
+  gnomad_af5_vcf_file: "gatk-best-practices/af-only-gnomad.af5.sites.vcf.gz"  # gnomAD VCF (AF 5% 이상) filename (CNVkit용)
+  gnomad_baf_vcf_file: "refseq/tp53_baf.vcf"  # BAF용: AF 0.4~0.6, target BED 내 SNP
+  gnomad_vcf_gz_file: "gatk-best-practices/af-only-gnomad.raw.sites.vcf.gz"  # gnomAD VCF filename (GATK용)
+  gnomad_exomes_vcf_file: "art-deco/gnomad.exomes.r2.1.1.sites.vcf.bgz"  # gnomAD exomes VCF filename (ART-DeCo용)  
+  target_panel_interval_list_file: "edsf/edsf_1000189215_20mm_primary_targets_nochr.interval_list"  # target panel interval list filename
+  target_panel_bed_file: "edsf/edsf_1000189215_20mm_primary_targets_nochr.bed"  # target panel BED filename (CNVkit reference 생성용)
+  target_panel_bed_gz_file: "edsf/edsf_1000189215_20mm_primary_targets_nochr.bed.gz"  # target panel BED filename (CNVkit reference 생성용)
+  exac_common_vcf_file: "gatk-best-practices/small_exac_common_3.vcf"  # exac common vcf filename
+  PON_vcf_file: "gatk-best-practices/Mutect2-WGS-panel-b37.vcf" # PON vcf filename
+  access_bed_file: "cnvkit/access-5k-mappable.hg19.bed"  # access BED filename (CNVkit reference 생성용)
+  my_panel_reference_file: "cnvkit/my_panel_reference.cnn"  # my panel reference file (CNVkit reference 생성용)
+  mane_summary_file: "mane/MANE.GRCh38.v1.5.summary.txt"  # MANE summary file  
+  oncokb_cancer_gene_list_file: "oncokb/cancerGeneList.tsv"  # ONC-KB cancer gene list file
+  annotation_template_file: "templates/heme_annotation_template.xlsx"  # annotation template file
+  spliceai_snv_vcf_file: "spliceai/spliceai_scores.raw.snv.hg19.filtered.vcf"  # spliceAI SNV VCF filename
+  spliceai_indel_vcf_file: "spliceai/spliceai_scores.raw.indel.hg19.filtered.vcf"  # spliceAI indel VCF filename
+  revel_with_transcript_ids_file: "revel/revel_v1.3_with_transcript_ids"  # REVEL with transcript IDs file
+  verifybamid_svd_prefix: "VerifyBamID/resource/1000g.phase3.100k.b37.vcf.gz.dat"  # VerifyBamID SVD prefix (UD, mu, bed 파일의 공통 prefix)
+  art_deco_callable_region_bed_file: "art-deco/target_genes_mane_callable_region.bed"  # ART-DeCo callable region file
+  art_deco_callable_region_tsv_file: "art-deco/target_genes_mane_callable_region.tsv"  # ART-DeCo callable region file
+  mane_exon_bed_file: "refseq/target_genes_mane.bed"
+  mane_exon_expanded_bed_file: "refseq/target_genes_mane_expanded.bed"
+  mane_exon_interval_list_file: "refseq/target_genes_mane.interval_list"
+  population_vcf_file: "gatk-best-practices/af-only-gnomad.raw.sites.vcf"  # population vcf filename
+  rename :
+    mutect2: "merge/rename_mutect2.txt"  # rename mutect file
+    varscan2: "merge/rename_varscan2.txt"  # rename varscan file
+    strelka2: "merge/rename_strelka2.txt"  # rename strelka file
+    deepsomatic: "merge/rename_deepsomatic.txt"  # rename deepsomatic file
+  reheader:
+    mutect2: "merge/reheader_mutect2.txt"  # reheader mutect file
+    varscan2: "merge/reheader_varscan2.txt"  # reheader varscan file
+    strelka2: "merge/reheader_strelka2.txt"  # reheader strelka file
+    deepsomatic: "merge/reheader_deepsomatic.txt"  # reheader deepsomatic file
+# Resource allocation
+resources:
+  nodelist: "cal01"  # SLURM nodelist (can specify multiple nodes: "node1,node2")
+  threads: 16
+  memory_per_cpu: "4G"
+
+# Pipeline parameters
+pipeline:
+  min_read_length: 36
+  min_base_quality: 15
+  min_mapping_quality: 20
+  min_variant_quality: 30
+  # 가능한 값: ["mutect2"], ["varscan2"], ["strelka2"], ["pindel"], ["cnvkit"], ["flt3_itd_ext"], 또는 여러 개 선택 가능
+  enabled_variant_callers: ["mutect2", "varscan2", 'pindel', 'flt3_itd_ext']  
+  merge_callers: ["mutect2", "varscan2"]
+
+Target_genes:
+  Myeloid: ["ANKRD26", "ASXL1", "BCOR", "BCORL1", "CALR", "CBL", "CEBPA", "CSF3R", "DDX41", "DNMT3A",
+        "ETV6", "EZH2", "FLT3", "GATA2", "IDH1", "IDH2", "JAK1", "JAK2", "JAK3", "KIT",
+        "KRAS", "MPL", "NF1", "NFE2", "NPM1", "NRAS", "PHF6", "PIGA", "POT1", "PPM1D",
+        "PRPF8", "PTPN11", "RAD21", "RUNX1", "SETBP1", "SF3B1", "SMC1A", "SMC3", "SRSF2", "STAG1",
+        "STAG2", "STAT3", "TET2", "TP53", "U2AF1", "U2AF2", "UBA1", "UBE2A", "WT1", "ZRSR2",
+        "ARAF", "BRAF", "CUX1", "ETNK1", "GATA1", "GNB1", "IKZF1", "KDM6A", "KMT2A", "MAP2K1", 
+        "SETD1B", "SH2B3"]
+  Lymphoid: ["ACTB", "ACTG1", "ARAF", "ARID1A", "ATM", "ATR", "B2M","BCL2","BCL2L1","BCL10",
+    "BCOR", "BIRC2", "BIRC3", "BRAF", "BTG1", "BTG2", "BTK", "CARD11", "CCND1", "CCND3", 
+    "CD28", "CD274", "CD58", "CD70", "CD79B", "CD83", "CDKN2A", "CDKN2B", "CDKN2C", "CIITA", "CKS1B", "CNPY3",
+    "CRBN", "CREBBP", "CRLF2", "CSF1R", "CTNNB1", "CXCR4", "CYLD", "DDX3X", "DDX41", "DIS3", 
+    "DNMT3A", "DTX1", "DUSP2", "EIF4A2", "EGR1", "EGR2", "EP300", "ERG", "ETV6", "EZH2", 
+    "FAS", "FBXW7", "FGFR3", "FLT3", "FOXC1", "FOXO1", "FYN", "GATA3", "GNA13", "GNB1", 
+    "GRHPR", "HLA-A", "HLA-B", "HLA-C", "ID3", "IDH1", "IDH2", "IKZF1", "IKZF2", "IKZF3", 
+    "IL7R", "ING1", "IRF2BP2", "IRF4", "IRF8", "ITPKB", "JAK1", "JAK2", "JAK3", "JUNB", 
+    "KLF2", "KLHL14", "KMT2D", "KRAS", "MAP2K1", "MAP2K2", "MAX", "MEF2B", "MPEG1", "MYC", 
+    "MYD88", "NF1", "NFKBIA", "NFKBIZ", "NOTCH1", "NOTCH2", "NRAS", "NSD2", "NT5C2", "NUDT15", 
+    "OSBPL10", "P2RY8", "PAR1", "PAX5", "PDCD1LG2", "PHF6", "PIK3CA", "PIK3CD", "PIM1", "PIM2", 
+    "PLCG1", "PLCG2", "POT1", "PRDM1", "PSMB5", "PTEN", "PTPN11", "PTPRD", "RAF1", "RB1", 
+    "REL", "RFTN1", "RHOA", "RUNX1", "SETD1B", "SETD2", "SF3B1", "SGK1", "SH2B3", "SMARCA2", 
+    "SMARCA4", "SOCS1", "SPEN", "SPIB", "SRY", "STAT3", "STAT5B", "STAT6", "TAP1", "TBL1XR1", 
+    "TCF3", "TENT5C", "TET2", "TET3", "TMEM30A", "TNFAIP3", "TNFRSF14", "TOX", "TP53", "TP53BP1", 
+    "TP73", "TPMT", "TRAF2", "TRAF3", "UBE2A", "UBR5", "VAV1", "WT1", "XPO1", "ZEB2", "ZFP36L1"]

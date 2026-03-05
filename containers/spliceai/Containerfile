@@ -1,0 +1,66 @@
+# SpliceAI Containerfile
+# 
+# SpliceAI (Deep learning-based tool to identify splice variants) 이미지를 빌드하기 위한 Containerfile
+# 
+# 빌드 방법:
+#   podman build --build-arg SPLICEAI_VERSION=v1.3.1 \
+#                -f containers/spliceai/Containerfile \
+#                -t nkw0228/spliceai:v1.3.1 .
+# 
+# 또는 build.sh 스크립트 사용 (권장):
+#   ./containers/spliceai/build.sh --version v1.3.1
+# 
+# SpliceAI 소스 코드는 GitHub에서 직접 clone하여 설치합니다.
+# SpliceAI는 Python 패키지이며 pip를 사용하여 설치합니다.
+# SPLICEAI_VERSION 빌드 인자로 특정 Git 태그 버전을 지정할 수 있습니다.
+# 
+# @author Bioinformatics Team
+# @date 2026-01-25
+
+FROM python:3.9-slim
+
+# 빌드 인자: SpliceAI 버전 (기본값: v1.3.1)
+ARG SPLICEAI_VERSION=v1.3.1
+
+# 환경 변수 설정
+ENV DEBIAN_FRONTEND=noninteractive \
+    PIP_NO_CACHE_DIR=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    TF_CPP_MIN_LOG_LEVEL=1
+
+# 필수 패키지 설치
+# pysam 의존성을 위해 zlib, bzip2, lzma 개발 파일이 필요합니다
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends \
+        build-essential \
+        git \
+        libbz2-dev \
+        liblzma-dev \
+        zlib1g-dev \
+        && \
+    apt-get clean && \
+    rm -rf /var/lib/apt/lists/*
+
+# 작업 디렉토리 설정
+WORKDIR /opt/spliceai-source
+
+# SpliceAI 소스 코드를 GitHub에서 clone (특정 태그 버전)
+RUN git clone https://github.com/Illumina/SpliceAI.git . && \
+    git checkout ${SPLICEAI_VERSION}
+
+# pip 업그레이드 및 의존성 설치
+RUN python -m pip install --upgrade pip && \
+    python -m pip install \
+        "numpy==1.26.4" \
+        "tensorflow-cpu==2.11.1" && \
+    python -m pip install .
+
+# 작업 디렉토리 설정
+WORKDIR /opt/spliceai
+
+# 소스 폴더 정리
+RUN rm -rf /opt/spliceai-source
+
+# 기본 명령어
+CMD ["spliceai", "--help"]

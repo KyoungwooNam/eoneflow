@@ -1,0 +1,117 @@
+# FLT3_ITD_ext Containerfile
+# 
+# FLT3_ITD_ext (FLT3-ITD detection tool) 이미지를 빌드하기 위한 Containerfile
+# 
+# 빌드 방법:
+#   podman build --build-arg FLT3_ITD_EXT_VERSION=master \
+#                -f containers/flt3_itd_ext/Containerfile \
+#                -t nkw0228/flt3_itd_ext:master .
+# 
+# 또는 build.sh 스크립트 사용 (권장):
+#   ./containers/flt3_itd_ext/build.sh --version master
+# 
+# FLT3_ITD_ext 소스 코드는 GitHub에서 직접 clone하여 설치합니다.
+# FLT3_ITD_ext는 Perl 스크립트이며 여러 생물정보학 도구에 의존합니다.
+# FLT3_ITD_EXT_VERSION 빌드 인자로 특정 Git 브랜치/태그 버전을 지정할 수 있습니다.
+# 
+# @author Bioinformatics Team
+# @date 2026-01-25
+
+FROM ubuntu:22.04
+
+# 빌드 인자: FLT3_ITD_ext 버전 (기본값: master)
+ARG FLT3_ITD_EXT_VERSION=master
+
+# 환경 변수 설정
+ENV DEBIAN_FRONTEND=noninteractive
+# tar ownership 오류 방지를 위한 환경 변수 설정
+ENV TAR_OPTIONS="--no-same-owner"
+ENV PERL5LIB=/opt/FLT3_ITD_ext
+ENV PATH=/opt/FLT3_ITD_ext:/usr/local/bin:$PATH
+
+# 작업 디렉토리 설정
+WORKDIR /opt/FLT3_ITD_ext
+
+# 시스템 패키지 업데이트 및 필수 도구 설치
+# 참고: List::Util, Data::Dumper, Getopt::Long, Pod::Usage는 Perl 코어 모듈이므로 별도 설치 불필요
+RUN apt-get update && apt-get install -y \
+    # Perl (코어 모듈 포함: List::Util, Data::Dumper, Getopt::Long, Pod::Usage)
+    perl \
+    # Java (fgbio, picard 실행용)
+    openjdk-11-jdk \
+    # BWA (서열 정렬)
+    bwa \
+    # samtools (BAM 파일 처리)
+    samtools \
+    # bedtools (BAM/FASTQ 변환 등)
+    bedtools \
+    # wget (추가 도구 다운로드용)
+    wget \
+    # curl (추가 도구 다운로드용)
+    curl \
+    # unzip (압축 해제용)
+    unzip \
+    # make (sumaclust 빌드용)
+    make \
+    # gcc (sumaclust 빌드용)
+    gcc \
+    # conda 설치용 (sumaclust 설치 대안)
+    bzip2 \
+    && rm -rf /var/lib/apt/lists/*
+
+# BBTools 설치 (bbduk.sh 포함)
+# BBTools는 adapter trimming에 사용됨
+RUN wget -q https://sourceforge.net/projects/bbmap/files/BBMap_39.01.tar.gz/download -O bbmap.tar.gz && \
+    tar --no-same-owner -xzf bbmap.tar.gz && \
+    rm bbmap.tar.gz && \
+    mv bbmap /opt/bbmap && \
+    ln -s /opt/bbmap/bbduk.sh /usr/local/bin/bbduk.sh && \
+    chmod +x /opt/bbmap/bbduk.sh
+
+# sumaclust 설치 (클러스터링 도구)
+# sumaclust는 UMI 기반 클러스터링에 사용됨
+# git.metabarcoding.org 서버 연결 문제로 conda를 통한 설치로 대체
+RUN wget -q https://repo.anaconda.com/miniconda/Miniconda3-latest-Linux-x86_64.sh -O miniconda.sh && \
+    bash miniconda.sh -b -p /opt/conda && \
+    rm miniconda.sh && \
+    mkdir -p /opt/conda/.conda && \
+    /opt/conda/bin/conda config --system --set channel_priority strict && \
+    /opt/conda/bin/conda config --system --remove channels defaults 2>/dev/null || true && \
+    /opt/conda/bin/conda config --system --add channels conda-forge && \
+    /opt/conda/bin/conda config --system --add channels bioconda && \
+    /opt/conda/bin/conda config --system --set auto_activate_base false && \
+    /opt/conda/bin/conda install -y --override-channels -c conda-forge -c bioconda sumaclust && \
+    ln -s /opt/conda/bin/sumaclust /usr/local/bin/sumaclust && \
+    /opt/conda/bin/conda clean -afy
+
+# fgbio 설치 (UMI 처리용 Java 도구)
+# fgbio는 UMI-aware BAM 파일 처리에 사용됨
+RUN wget -q https://github.com/fulcrumgenomics/fgbio/releases/download/2.0.2/fgbio-2.0.2.jar -O /opt/FLT3_ITD_ext/fgbio.jar && \
+    chmod +x /opt/FLT3_ITD_ext/fgbio.jar && \
+    echo '#!/bin/bash\njava -jar /opt/FLT3_ITD_ext/fgbio.jar "$@"' > /usr/local/bin/fgbio && \
+    chmod +x /usr/local/bin/fgbio
+
+# Picard Tools 설치 (선택적, 스크립트에서 사용 가능)
+RUN wget -q https://github.com/broadinstitute/picard/releases/download/3.0.0/picard.jar -O /opt/FLT3_ITD_ext/picard.jar && \
+    chmod +x /opt/FLT3_ITD_ext/picard.jar
+
+# FLT3_ITD_ext 소스 코드를 GitHub에서 clone (특정 브랜치/태그 버전)
+RUN apt-get update && \
+    apt-get install -y git && \
+    apt-get clean -y && \
+    rm -rf /var/lib/apt/lists/* && \
+    git clone https://github.com/ht50/FLT3_ITD_ext.git /tmp/flt3_itd_ext-source && \
+    cd /tmp/flt3_itd_ext-source && \
+    git checkout ${FLT3_ITD_EXT_VERSION} && \
+    cp FLT3_ITD_ext.pl /opt/FLT3_ITD_ext/ && \
+    cp FLT3_dna_e14e15.fa /opt/FLT3_ITD_ext/ && \
+    chmod +x /opt/FLT3_ITD_ext/FLT3_ITD_ext.pl && \
+    rm -rf /tmp/flt3_itd_ext-source
+
+# BWA 인덱스 생성 (README에 명시된 필수 단계)
+# FLT3 타겟 로커스에 대한 BWA 인덱스 생성
+RUN bwa index -p FLT3_dna_e14e15 FLT3_dna_e14e15.fa
+
+# 기본 명령어 설정
+ENTRYPOINT ["perl", "/opt/FLT3_ITD_ext/FLT3_ITD_ext.pl"]
+CMD ["--help"]

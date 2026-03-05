@@ -1,0 +1,102 @@
+# fastp Containerfile
+# 
+# fastp (ultra-fast all-in-one FASTQ preprocessor) 이미지를 빌드하기 위한 Containerfile
+# 
+# 빌드 방법:
+#   podman build --build-arg FASTP_VERSION=v1.1.0 \
+#                -f containers/fastp/Containerfile \
+#                -t nkw0228/fastp:v1.1.0 .
+# 
+# 또는 build.sh 스크립트 사용 (권장):
+#   ./containers/fastp/build.sh --version v1.1.0
+# 
+# fastp 소스 코드는 GitHub에서 직접 clone하여 빌드합니다.
+# FASTP_VERSION 빌드 인자로 특정 Git 태그 버전을 지정할 수 있습니다.
+# 
+# @author Bioinformatics Team
+# @date 2026-01-25
+
+FROM ubuntu:18.04
+
+# 빌드 인자: fastp 버전 (기본값: v1.1.0)
+ARG FASTP_VERSION=v1.1.0
+
+# 환경 변수 설정
+ENV DEBIAN_FRONTEND=noninteractive
+# tar ownership 오류 방지를 위한 환경 변수 설정
+ENV TAR_OPTIONS="--no-same-owner"
+
+# 필수 패키지 설치
+RUN apt-get update && \
+    apt-get install -y \
+        autoconf \
+        automake \
+        build-essential \
+        cmake \
+        git \
+        libtool \
+        make \
+        nasm \
+        wget \
+        zlib1g-dev \
+        && \
+    apt-get clean -y && \
+    rm -rf /var/lib/apt/lists/*
+
+# isa-l 라이브러리 빌드 및 설치
+RUN cd /tmp && \
+    wget https://github.com/intel/isa-l/archive/v2.30.0.tar.gz && \
+    tar --no-same-owner -xzf v2.30.0.tar.gz && \
+    cd isa-l-2.30.0 && \
+    ./autogen.sh && \
+    ./configure --prefix=/usr/local && \
+    make -j$(nproc) && \
+    make install && \
+    cd / && \
+    rm -rf /tmp/isa-l-2.30.0 /tmp/v2.30.0.tar.gz
+
+# libdeflate 라이브러리 빌드 및 설치 (CMake 사용)
+RUN cd /tmp && \
+    wget https://github.com/ebiggers/libdeflate/archive/v1.19.tar.gz && \
+    tar --no-same-owner -xzf v1.19.tar.gz && \
+    cd libdeflate-1.19 && \
+    mkdir build && \
+    cd build && \
+    cmake -DCMAKE_INSTALL_PREFIX=/usr/local .. && \
+    make -j$(nproc) && \
+    make install && \
+    cd / && \
+    rm -rf /tmp/libdeflate-1.19 /tmp/v1.19.tar.gz
+
+# 라이브러리 경로 설정
+ENV LD_LIBRARY_PATH=/usr/local/lib:$LD_LIBRARY_PATH
+ENV PKG_CONFIG_PATH=/usr/local/lib/pkgconfig:$PKG_CONFIG_PATH
+
+# fastp 소스 코드를 GitHub에서 clone (특정 태그 버전)
+RUN mkdir -p /opt/fastp-source && \
+    git clone https://github.com/OpenGene/fastp.git /opt/fastp-source && \
+    cd /opt/fastp-source && \
+    git checkout ${FASTP_VERSION}
+
+# fastp 빌드
+# isa-l과 libdeflate 라이브러리 경로 지정
+WORKDIR /opt/fastp-source
+RUN make INCLUDE_DIRS="/usr/local/include" LIBRARY_DIRS="/usr/local/lib"
+
+# fastp 설치 (bin 디렉토리에 복사)
+RUN mkdir -p /opt/fastp/bin && \
+    cp fastp /opt/fastp/bin/ && \
+    chmod +x /opt/fastp/bin/fastp
+
+# 작업 디렉토리 설정
+WORKDIR /opt/fastp
+
+# PATH에 fastp 추가
+ENV PATH $PATH:/opt/fastp/bin
+
+# 소스 폴더 정리
+WORKDIR /
+RUN rm -rf /opt/fastp-source
+
+# 기본 명령어
+CMD ["fastp", "--help"]

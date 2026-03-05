@@ -1,0 +1,197 @@
+# heme NGS 파이프라인 재구성 (YAML 전용, Python 미사용)
+#
+# 전제:
+#   - bind_base = 프로젝트 루트. reference는 /work/reference 에 마운트.
+#   - CSV: sample_id, fastq_r1, fastq_r2
+# 병렬 후 merge: depends_on: [프로세스명,...] 지정 시 해당들이 모두 완료된 뒤 실행.
+# 이전 프로세스 출력: {그룹명_output}/파일 (스텝별 폴더 없이 그룹 폴더 하나에만)
+
+version:
+  name: TSO500  
+  description: "TSO500 NGS pipeline"
+  release_date: 2026-02-27
+  creator: "NKW0228"
+  github: "https://github.com/nkw0228/my2"
+
+
+settings:
+  threads: 16
+  memory: 32G
+  container: apptainer
+  partition: cal
+  nodelist: cal02
+  scheduler: slurm
+
+panel:
+  name: TSO500
+  version: 1.0.0
+
+# 컨테이너 이미지 한 번만 정의. process에서는 image: 키이름 만 지정
+images:  
+  bwa: docker://nkw0228/bwa:v0.7.19
+  samtools: docker://nkw0228/samtools:1.23
+  bcftools: docker://nkw0228/bcftools:1.23
+  bedtools: docker://nkw0228/bedtools:v2.31.1  
+  fastp: docker://nkw0228/fastp:v1.1.0
+  gatk: docker://broadinstitute/gatk:4.4.0.0
+  manta: docker://nkw0228/manta:v1.6.0
+  strelka: docker://nkw0228/strelka:v2.9.10
+  pindel: docker://nkw0228/pindel:v0.2.5b8
+  varscan: docker://nkw0228/varscan:v2.4.6
+  fgbio: docker://nkw0228/fgbio:3.1.1
+  spliceai: docker://nkw0228/spliceai:v1.3.1
+  verifybamid: docker://nkw0228/verifybamid:2.0.1
+  artdeco: docker://nkw0228/artdeco:v1.1
+  flt3_itd_ext: docker://nkw0228/flt3_itd_ext:master
+  happy: docker://nkw0228/happy:v0.3.15
+  vep: docker://nkw0228/vep:v115.1
+
+reference:
+  base_dir: reference
+
+# 권장 구조: processes(그룹) 안에 steps(실행 스텝) 정의.
+# 출력 경로: data/{csv_stem}/{sample_id}/{process명}/ (스텝별 폴더 없음)
+processes:
+  - name: 01_tso500
+    strategy: batch
+    steps:
+      - name: 01a_tso500
+        image: none
+        partition: dragen
+        nodelist: dragen01
+        depends_on: []
+        command: 
+          - sh 
+          - -c
+          - >-
+            /usr/local/bin/DRAGEN_TSO500-2.6.1.sh --runFolder /Storage02/Sequencing/Novaseq6000Dx_ADX00161/{run_id} --analysisFolder {output_dir}
+
+  - name: 02_annotation
+    steps:
+      - name: 02a_nirvana
+        image: none
+        partition: dragen
+        nodelist: dragen01
+        depends_on: [01a_tso500]
+        command: 
+          - sh 
+          - -c
+          - >-
+            /usr/local/bin/DRAGEN_TSO500-2.6.1.sh --runFolder {run_dir} --analysisFolder {analysis_dir}
+
+      - name: 02b_spliceai
+        image: none
+        partition: dragen
+        nodelist: dragen01
+        depends_on: [02a_nirvana]
+        command: 
+          - sh 
+          - -c
+          - >-
+            /usr/local/bin/DRAGEN_TSO500-2.6.1.sh --runFolder {run_dir} --analysisFolder {analysis_dir}
+
+      - name: 02c_vep
+        image: fgbio
+        depends_on: [02b_call_molecular_consensus]
+        command:
+          - sh
+          - -c
+          - >-
+            fgbio FilterConsensusReads 
+            --input=02_umi_consensus/{sample_id}/{sample_id}_umi_consensus_unmapped.bam 
+            --output=02_umi_consensus/{sample_id}/{sample_id}_umi_consensus_unmapped_filtered.bam 
+            --ref=/work/reference/giab/hs37d5.fa 
+            --max-read-error-rate=0.025 
+            --max-base-error-rate=0.1 
+            --max-no-calls=0.1 
+            --min-base-quality=20 
+            --min-reads=1 
+            --reverse-per-base-tags=true
+
+      - name: 02d_gatk_depthofcoverage
+        image: gatk
+        depends_on: [02c_filter_consensus]
+        command:
+          - sh
+          - -c
+          - >-
+            gatk SortSam 
+            -I 02_umi_consensus/{sample_id}/{sample_id}_umi_consensus_unmapped_filtered.bam 
+            -O 02_umi_consensus/{sample_id}/{sample_id}_umi_consensus_unmapped_filtered_qnsorted.bam 
+            --SORT_ORDER queryname &&
+            gatk SamToFastq 
+            -I 02_umi_consensus/{sample_id}/{sample_id}_umi_consensus_unmapped_filtered_qnsorted.bam 
+            -F 02_umi_consensus/{sample_id}/{sample_id}_umi_consensus_unmapped_r1.fastq 
+            -F2 02_umi_consensus/{sample_id}/{sample_id}_umi_consensus_unmapped_r2.fastq 
+            --CLIPPING_ATTRIBUTE XT 
+            --CLIPPING_ACTION 2
+
+      - name: 02e_ichorCNA
+        image: bwa
+        depends_on: [02d_sort_sam]
+        command:
+          - sh
+          - -c
+          - >-
+            bwa mem 
+            -R '@RG\tID:A\tDS:KAPA_TE\tPL:ILLUMINA\tLB:{sample_id}\tSM:{sample_id}'
+            -Y 
+            -t {threads} 
+            /work/reference/giab/hs37d5.fa 
+            02_umi_consensus/{sample_id}/{sample_id}_umi_consensus_unmapped_r1.fastq 
+            02_umi_consensus/{sample_id}/{sample_id}_umi_consensus_unmapped_r2.fastq 
+            > 02_umi_consensus/{sample_id}/{sample_id}_umi_consensus_mapped.sam
+
+      - name: 02f_arriba
+        image: samtools
+        depends_on: [02e_bwa_mem]
+        command:
+          - sh
+          - -c
+          - >-
+            samtools view 
+            -bh 
+            --threads {threads}
+            -o 02_umi_consensus/{sample_id}/{sample_id}_umi_consensus_mapped.bam 
+            02_umi_consensus/{sample_id}/{sample_id}_umi_consensus_mapped.sam
+
+  - name: 03_art-deco
+    strategy: batch
+    steps:
+      - name: 04a_art-deco
+        image: art-deco
+        command:
+          - sh
+          - -c
+          - >-
+            art-deco 
+            -i 04_variantcalling/{sample_id}/{sample_id}_merged.vcf.gz 
+            -o 04_variantcalling/{sample_id}/{sample_id}_art-deco.vcf.gz
+            -c 50
+            -a /work/reference/panel/target_genes_mane_expanded.bed
+            -d 04_variantcalling/{sample_id}
+            -i 03_qc/{sample_id}/{sample_id}_depthofcoverage.cov
+            -o 04_variantcalling/{sample_id}/{sample_id}_art-deco.vcf.gz
+
+  - name: 06_final_sample_result    
+    depends_on: [04c_merge_variants]
+    image: python
+    command:
+      - sh
+      - -c
+      - >-
+        pip install -r reference/panel/lymphoid/requirements.txt
+        python service/lymphoid/script/final_sample_result.py --run-dir {run_dir} --sample {sample_id}
+  
+  - name: 07_final_batch_result
+    strategy: batch
+    steps:
+      - name: 06a_final
+        image: python
+        command:
+          - sh
+          - -c
+          - >-
+            pip install -r reference/panel/lymphoid/requirements.txt
+            python src/final.py --config yaml/lymphoid.yaml --run-dir data/test_run --sample SRR33123123
+        

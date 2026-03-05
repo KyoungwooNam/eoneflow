@@ -1,0 +1,64 @@
+# Minimap2 Containerfile
+#
+# Minimap2 (pairwise aligner for genomic/spliced sequences) 이미지를 빌드하기 위한 Containerfile
+#
+# 빌드 방법:
+#   podman build --build-arg MINIMAP2_VERSION=v2.30 \
+#                -f containers/minimap2/Containerfile \
+#                -t nkw0228/minimap2:v2.30 .
+#
+# 또는 build.sh 스크립트 사용 (권장):
+#   ./containers/minimap2/build.sh --version v2.30
+#
+# Minimap2 소스 코드는 GitHub에서 직접 clone하여 빌드합니다.
+# MINIMAP2_VERSION 빌드 인자로 특정 Git 태그 버전을 지정할 수 있습니다.
+#
+# @author Bioinformatics Team
+# @date 2026-02-20
+
+FROM ubuntu:18.04
+
+# 빌드 인자: Minimap2 버전 (기본값: v2.30)
+ARG MINIMAP2_VERSION=v2.30
+
+# 환경 변수 설정
+ENV DEBIAN_FRONTEND=noninteractive
+ENV TAR_OPTIONS="--no-same-owner"
+
+# 필수 패키지 설치 (C 컴파일러, make, zlib - minimap2 빌드 요구사항)
+RUN apt-get update && \
+    apt-get install -y \
+        build-essential \
+        git \
+        zlib1g-dev \
+        && \
+    apt-get clean -y && \
+    rm -rf /var/lib/apt/lists/*
+
+# Minimap2 소스 코드를 GitHub에서 clone (특정 태그 버전)
+RUN mkdir -p /opt/minimap2-source && \
+    git clone https://github.com/lh3/minimap2.git /opt/minimap2-source && \
+    cd /opt/minimap2-source && \
+    git checkout ${MINIMAP2_VERSION}
+
+# Minimap2 빌드 (Makefile 사용)
+WORKDIR /opt/minimap2-source
+RUN make
+
+# Minimap2 설치 (bin 디렉토리에 복사)
+RUN mkdir -p /opt/minimap2/bin && \
+    cp minimap2 /opt/minimap2/bin/ && \
+    chmod +x /opt/minimap2/bin/minimap2
+
+# 작업 디렉토리 설정
+WORKDIR /opt/minimap2
+
+# PATH에 minimap2 추가
+ENV PATH $PATH:/opt/minimap2/bin
+
+# 소스 폴더 정리
+WORKDIR /
+RUN rm -rf /opt/minimap2-source
+
+# 기본 명령어
+CMD ["minimap2", "--help"]

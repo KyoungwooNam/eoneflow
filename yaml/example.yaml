@@ -1,0 +1,90 @@
+# eoneflow 예시 설정 (템플릿)
+#
+# 사용법:
+#   python3 src/main.py --config yaml/example.yaml --input-csv <샘플.csv> --process all
+#
+# 전제:
+#   - run_dir = service/<version.name>/run/<csv파일명(확장자 제외)>/
+#   - reference는 컨테이너 내 /work/reference 로 마운트 (service/<version.name>/reference)
+#   - command 내 치환: {sample_id}, {threads}, {run_dir}
+
+version:
+  name: example
+  description: "Example pipeline for eoneflow"
+  version: "1.0.0"
+  release_date: "2026-03-05"
+  creator: ""
+
+settings:
+  threads: 8
+  memory: 16G
+  container: apptainer
+  partition: ""
+  nodelist: ""
+  scheduler: slurm
+
+# step에서 image: 로 참조할 키. 값은 docker:// 또는 sif 경로.
+images:
+  fastp: docker://nkw0228/fastp:v1.1.0
+  bwa: docker://nkw0228/bwa:v0.7.19
+  samtools: docker://nkw0228/samtools:1.23
+
+# process 목록. 순서대로 실행되며, 각 process 내 step은 depends_on DAG 순서로 실행.
+# strategy: per_sample (기본, 샘플별 병렬) / batch (run 단위 1회 실행)
+processes:
+  - name: 01_preprocess
+    # strategy: per_sample  # 생략 시 per_sample
+    steps:
+      - name: 01a_fastp
+        image: fastp
+        depends_on: []
+        command:
+          - sh
+          - -c
+          - >-
+            fastp
+            --in1 99.fastq/{sample_id}_1.fastq.gz
+            --in2 99.fastq/{sample_id}_2.fastq.gz
+            --out1 01_preprocess/{sample_id}_trimmed_1.fastq.gz
+            --out2 01_preprocess/{sample_id}_trimmed_2.fastq.gz
+            --json 01_preprocess/{sample_id}_fastp.json
+            --html 01_preprocess/{sample_id}_fastp.html
+            --thread {threads}
+
+      - name: 01b_bwa_mem
+        image: bwa
+        depends_on: [01a_fastp]
+        command:
+          - sh
+          - -c
+          - >-
+            bwa mem
+            -t {threads}
+            -R '@RG\tID:A\tSM:{sample_id}\tPL:ILLUMINA'
+            /work/reference/genome.fa
+            01_preprocess/{sample_id}_trimmed_1.fastq.gz
+            01_preprocess/{sample_id}_trimmed_2.fastq.gz
+            | samtools sort -@ {threads} -o 01_preprocess/{sample_id}_aligned.bam -
+
+  - name: 02_qc
+    steps:
+      - name: 02a_flagstat
+        image: samtools
+        depends_on: [01b_bwa_mem]
+        command:
+          - sh
+          - -c
+          - samtools flagstat 01_preprocess/{sample_id}_aligned.bam > 02_qc/{sample_id}_flagstat.txt
+
+# 컨테이너 없이 호스트에서 실행하려면 image: none (그 경우 partition/nodelist 등으로 노드 지정)
+#   - name: 99_custom
+#     strategy: batch
+#     steps:
+#       - name: 99a_script
+#         image: none
+#         partition: my_partition
+#         nodelist: node01
+#         depends_on: []
+#         command:
+#           - /path/to/your_script.sh
+#           - {run_dir}

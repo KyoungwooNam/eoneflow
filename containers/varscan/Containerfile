@@ -1,0 +1,85 @@
+# VarScan Containerfile
+# 
+# VarScan 이미지를 빌드하기 위한 Containerfile
+# 
+# 빌드 방법:
+#   podman build --build-arg VARSCAN_VERSION=v2.4.6 \
+#                -f containers/varscan/Containerfile \
+#                -t nkw0228/varscan:v2.4.6 .
+# 
+# 또는 build.sh 스크립트 사용 (권장):
+#   ./containers/varscan/build.sh --version v2.4.6
+# 
+# VarScan은 Java 기반 도구이며, GitHub releases에서 JAR 파일을 다운로드합니다.
+# VARSCAN_VERSION 빌드 인자로 특정 Git 태그 버전을 지정할 수 있습니다.
+# 
+# @author Bioinformatics Team
+# @date 2026-01-25
+
+FROM ubuntu:18.04
+
+# 빌드 인자: VarScan 버전 (기본값: v2.4.6)
+ARG VARSCAN_VERSION=v2.4.6
+
+# 환경 변수 설정
+ENV DEBIAN_FRONTEND=noninteractive
+# tar ownership 오류 방지를 위한 환경 변수 설정
+ENV TAR_OPTIONS="--no-same-owner"
+
+# 필수 패키지 설치
+# VarScan은 Java 기반이므로 Java만 필요합니다
+RUN apt-get update && \
+    apt-get install -y \
+        curl \
+        git \
+        openjdk-8-jre \
+        wget \
+        && \
+    apt-get clean -y && \
+    rm -rf /var/lib/apt/lists/*
+
+# VarScan 소스 코드를 GitHub에서 clone (특정 태그 버전)
+RUN mkdir -p /opt/varscan-source && \
+    git clone https://github.com/dkoboldt/varscan.git /opt/varscan-source && \
+    cd /opt/varscan-source && \
+    git checkout ${VARSCAN_VERSION}
+
+# VarScan JAR 파일 찾기 및 설치
+# 태그 버전에 맞는 정확한 JAR 파일을 찾습니다 (VarScan.v2.4.6.jar 형식)
+WORKDIR /opt/varscan-source
+# 태그 형식에 따라 JAR 파일명 결정 (v2.4.6 -> VarScan.v2.4.6.jar, 2.4.2 -> VarScan.v2.4.2.jar 또는 VarScan.2.4.2.jar)
+RUN if echo "${VARSCAN_VERSION}" | grep -q "^v"; then \
+        # v로 시작하는 경우 (v2.4.6)
+        VERSION_NUM=$(echo "${VARSCAN_VERSION}" | sed 's/^v//') && \
+        VARSCAN_JAR=$(find . -name "VarScan.v${VERSION_NUM}.jar" -type f | grep -v source | head -1); \
+    else \
+        # v가 없는 경우 (2.4.2) - v가 있는 것과 없는 것 둘 다 시도
+        VARSCAN_JAR=$(find . -name "VarScan.v${VARSCAN_VERSION}.jar" -o -name "VarScan.${VARSCAN_VERSION}.jar" -type f | grep -v source | head -1); \
+    fi && \
+    if [ -z "$VARSCAN_JAR" ]; then \
+        echo "ERROR: VarScan JAR 파일을 찾을 수 없습니다. (버전: ${VARSCAN_VERSION})" && \
+        echo "사용 가능한 JAR 파일:" && \
+        find . -name "VarScan*.jar" -type f | grep -v source && \
+        exit 1; \
+    fi && \
+    echo "VarScan JAR 파일 발견: $VARSCAN_JAR" && \
+    mkdir -p /opt/varscan/bin && \
+    cp "$VARSCAN_JAR" /opt/varscan/bin/varscan.jar && \
+    chmod +x /opt/varscan/bin/varscan.jar
+
+# VarScan 실행 스크립트 생성
+RUN echo '#!/bin/bash\njava -jar /opt/varscan/bin/varscan.jar "$@"' > /opt/varscan/bin/varscan && \
+    chmod +x /opt/varscan/bin/varscan
+
+# 작업 디렉토리 설정
+WORKDIR /opt/varscan
+
+# PATH에 VarScan 추가
+ENV PATH $PATH:/opt/varscan/bin
+
+# 소스 폴더 정리
+WORKDIR /
+RUN rm -rf /opt/varscan-source
+
+# 기본 명령어
+CMD ["varscan", "--version"]

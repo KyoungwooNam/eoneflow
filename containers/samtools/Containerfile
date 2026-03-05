@@ -1,0 +1,91 @@
+# samtools Containerfile
+# 
+# samtools 이미지를 빌드하기 위한 Containerfile
+# 
+# 빌드 방법:
+#   podman build --build-arg SAMTOOLS_VERSION=1.23 \
+#                -f containers/samtools/Containerfile \
+#                -t nkw0228/samtools:1.23 .
+# 
+# 또는 build.sh 스크립트 사용 (권장):
+#   ./containers/samtools/build.sh --version 1.23
+# 
+# samtools 소스 코드는 GitHub에서 직접 clone하여 빌드합니다.
+# SAMTOOLS_VERSION 빌드 인자로 특정 Git 태그 버전을 지정할 수 있습니다.
+# 
+# @author Bioinformatics Team
+# @date 2026-01-25
+
+FROM ubuntu:18.04
+
+# 빌드 인자: samtools 버전 (기본값: 1.23)
+ARG SAMTOOLS_VERSION=1.23
+
+# 환경 변수 설정
+ENV DEBIAN_FRONTEND=noninteractive
+# tar ownership 오류 방지를 위한 환경 변수 설정
+ENV TAR_OPTIONS="--no-same-owner"
+
+# 필수 패키지 설치
+# samtools는 autoconf, automake를 사용하여 빌드하며, htslib에 의존합니다
+# libncurses5-dev는 tview 기능을 위해 필요합니다
+RUN apt-get update && \
+    apt-get install -y \
+        autoconf \
+        automake \
+        build-essential \
+        git \
+        libbz2-dev \
+        libcurl4-openssl-dev \
+        liblzma-dev \
+        libncurses5-dev \
+        zlib1g-dev \
+        && \
+    apt-get clean -y && \
+    rm -rf /var/lib/apt/lists/*
+
+# htslib 소스 코드를 GitHub에서 clone (samtools와 함께 빌드)
+# samtools는 htslib에 의존하므로 먼저 htslib를 빌드해야 합니다
+RUN mkdir -p /opt/htslib-source && \
+    git clone --recursive https://github.com/samtools/htslib.git /opt/htslib-source
+
+# htslib 빌드
+WORKDIR /opt/htslib-source
+RUN autoheader && \
+    autoconf && \
+    ./configure && \
+    make && \
+    make install
+
+# samtools 소스 코드를 GitHub에서 clone (특정 태그 버전)
+RUN mkdir -p /opt/samtools-source && \
+    git clone https://github.com/samtools/samtools.git /opt/samtools-source && \
+    cd /opt/samtools-source && \
+    git checkout ${SAMTOOLS_VERSION}
+
+# samtools 빌드
+# autoconf와 configure를 실행한 후 make로 빌드
+# --with-htslib 옵션으로 htslib 위치 지정
+WORKDIR /opt/samtools-source
+RUN autoheader && \
+    autoconf -Wno-syntax && \
+    ./configure --with-htslib=/opt/htslib-source && \
+    make
+
+# samtools 설치 (bin 디렉토리에 복사)
+RUN mkdir -p /opt/samtools/bin && \
+    cp samtools /opt/samtools/bin/ && \
+    chmod +x /opt/samtools/bin/samtools
+
+# 작업 디렉토리 설정
+WORKDIR /opt/samtools
+
+# PATH에 samtools 추가
+ENV PATH $PATH:/opt/samtools/bin
+
+# 소스 폴더 정리
+WORKDIR /
+RUN rm -rf /opt/samtools-source
+
+# 기본 명령어
+CMD ["samtools", "--version"]
