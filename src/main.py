@@ -366,7 +366,13 @@ def main():
     for process_name in selected_processes:
         process_cfg = [x for x in config["processes"] if x["name"] == process_name]
         strategy = process_cfg[0].get("strategy", None)
-        logger.info(f"START process: {process_name} strategy: {strategy}")                
+        logger.info(f"START process: {process_name} strategy: {strategy}")
+
+        # batch면 run_id 1건, per_sample/None이면 CSV 샘플 목록 사용 (sample_names는 덮어쓰지 않음)
+        if strategy == "batch":
+            tasks_for_this_process = [run_id]
+        else:
+            tasks_for_this_process = sample_names
 
         run_func = partial(
             run_pipeline_process_for_sample,
@@ -381,32 +387,34 @@ def main():
         step_failed_samples = []
 
         with ProcessPoolExecutor() as executor:
-            if strategy == "batch":
-                sample_names = run_id
-            
-            elif strategy == "per_sample" or strategy is None:
-                sample_names = sample_names
-
             future_to_sample = {
                 executor.submit(run_func, sample_name=sample_name): sample_name
-                for sample_name in sample_names
+                for sample_name in tasks_for_this_process
             }
 
-            for future in as_completed(future_to_sample):
-                result = future.result()
-                sample_name, success, error_message = result
-                if success:
-                    step_success_count += 1
-                else:
-                    step_failed_samples.append((sample_name, error_message))
+            try:
+                for future in as_completed(future_to_sample):
+                    result = future.result()
+                    sample_name, success, error_message = result
+                    if success:
+                        step_success_count += 1
+                    else:
+                        step_failed_samples.append((sample_name, error_message))
+            except KeyboardInterrupt:
+                logger.warning(
+                    "사용자 인터럽트(Ctrl+C) 감지: 현재 process의 남은 작업을 취소합니다."
+                )
+                executor.shutdown(wait=False, cancel_futures=True)
+                raise
 
         logger.info(
             f"END process: {process_name} | "
-            f"success={step_success_count}/{len(sample_names)} "
+            f"success={step_success_count}/{len(tasks_for_this_process)} "
             f"failed={len(step_failed_samples)}"
         )
 
         if step_failed_samples:
+            failed_samples.extend(step_failed_samples)
             process_status = 'Failed'
             break
         else:
@@ -432,4 +440,16 @@ def main():
 
 
 if __name__ == '__main__':
-    main()
+    start_time = datetime.now()
+    try:
+        main()
+    except KeyboardInterrupt:
+        end_time = datetime.now()
+        duration = end_time - start_time
+        logger.warning(f"Execution completed: {end_time.strftime('%Y-%m-%d %H:%M:%S')}")
+        logger.warning("사용자 인터럽트(Ctrl+C)로 파이프라인을 중단합니다.")
+        logger.warning("=" * 80)
+        # 남아 있는 로그 핸들러가 모두 flush 및 close 되도록 정리
+        logging.shutdown()
+        # 관례적으로 Ctrl+C 종료 코드는 130 사용
+        sys.exit(130)
