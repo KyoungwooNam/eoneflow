@@ -20,7 +20,8 @@ settings:
   nodelist: cal01 #cal01, cal02, dragen01, main01
   scheduler: slurm #slurm, bsub, qsub
   container: apptainer #apptainer, singularity, docker, podman, k8s
-
+  kafka_topic: error-topic #tso500_analysis
+  kafka_server: 192.10.20.192:9092
 
 # 컨테이너 이미지 한 번만 정의. process에서는 image: 키이름 만 지정
 images:  

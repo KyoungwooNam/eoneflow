@@ -447,6 +447,13 @@ def main():
     rsync_fastq_from_csv(run_dir_path, sample_rows)
     logger.info("================================================")
 
+    # Kafka 메시징: 분석 시작 (settings에 kafka_topic, kafka_server 있으면 전송)
+    try:
+        from pipeline.messaging import send_analysis_started
+        send_analysis_started(config, run_id, selected_processes, len(sample_names))
+    except Exception as e:
+        logger.debug("Kafka analysis_started skip: %s", e)
+
     # run 폴더 아래에 config 기준 workflow_dag.png 자동 생성
     try:
         from pipeline.dag_plot import build_dag, plot_dag
@@ -529,6 +536,24 @@ def main():
             process_status = 'Completed'
 
     success_count = len(sample_names) - len(failed_samples)
+    end_time = datetime.now()
+    duration = end_time - start_time
+
+    # Kafka 메시징: 분석 종료 (정상 또는 에러)
+    try:
+        from pipeline.messaging import send_analysis_completed
+        send_analysis_completed(
+            config,
+            run_id,
+            success=(len(failed_samples) == 0),
+            success_count=success_count,
+            total_count=len(sample_names),
+            failed_samples=failed_samples,
+            duration_sec=duration.total_seconds(),
+        )
+    except Exception as e:
+        logger.debug("Kafka analysis_completed skip: %s", e)
+
     logger.info("")
     logger.info("=" * 80)
     logger.info(f"Batch processing Ended: {process_status}")
@@ -538,9 +563,6 @@ def main():
         logger.error("Failed samples:")
         for sample_name, error_msg in failed_samples:
             logger.error(f"  - {sample_name}: {error_msg}")
-
-    end_time = datetime.now()
-    duration = end_time - start_time
     logger.info("")
     logger.info(f"Execution completed: {end_time.strftime('%Y-%m-%d %H:%M:%S')}")
     logger.info(f"Total execution time: {duration}")
