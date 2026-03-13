@@ -1,14 +1,14 @@
 # heme NGS 파이프라인 재구성 (YAML 전용, Python 미사용)
 #
 # 전제:
-#   - bind_base = 프로젝트 루트. reference는 /Storage01/Analysis/eoneflow/service/lymphoid/reference 에 마운트.
+#   - bind_base = 프로젝트 루트. reference는 /Storage01/Analysis/eoneflow/service/myeloid/reference 에 마운트.
 #   - CSV: sample_id, fastq_r1, fastq_r2
 # 병렬 후 merge: depends_on: [프로세스명,...] 지정 시 해당들이 모두 완료된 뒤 실행.
 # 이전 프로세스 출력: {그룹명_output}/파일 (스텝별 폴더 없이 그룹 폴더 하나에만)
 
 version:
-  name: lymphoid 
-  description: "lymphoid NGS pipeline"
+  name: myeloid 
+  description: "myeloid NGS pipeline"
   version: "26.3.1"
   release_date: 2026-03-04
   creator: "kwnam"
@@ -40,7 +40,8 @@ images:
   happy: docker://nkw0228/happy:v0.3.15
   vep: docker://ensemblorg/ensembl-vep:release_115.2
   python: docker://python:3.10
-  # 3.10-slim 은 pysam pip 설치 시 libcvcf.pxd 오류 발생 → 07a_final 등에서 requirements 사용 시 풀 이미지 필요
+  flt3_itd_ext: docker://nkw0228/flt3_itd_ext:master
+  cnvkit: docker://etal/cnvkit:0.9.13
 
 # 권장 구조: processes(그룹) 안에 steps(실행 스텝) 정의.
 # 출력 경로: data/{csv_stem}/{sample_id}/{process명}/ (스텝별 폴더 없음)
@@ -122,7 +123,7 @@ processes:
             -R '@RG\tID:A\tDS:KAPA_TE\tPL:ILLUMINA\tLB:{sample_id}\tSM:{sample_id}' 
             -t {threads} 
             -Y 
-            /Storage01/Analysis/eoneflow/service/lymphoid/reference/giab/hs37d5.fa 
+            /Storage01/Analysis/eoneflow/service/myeloid/reference/giab/hs37d5.fa 
             01_preprocess/{sample_id}/{sample_id}_umi_extracted_trimmed_r1.fastq 
             01_preprocess/{sample_id}/{sample_id}_umi_extracted_trimmed_r2.fastq 
             > 01_preprocess/{sample_id}/{sample_id}_umi_aligned.sam
@@ -159,7 +160,7 @@ processes:
             --ALIGNED_BAM 01_preprocess/{sample_id}/{sample_id}_umi_aligned_qnsorted.bam 
             --UNMAPPED_BAM 01_preprocess/{sample_id}/{sample_id}_unmapped_umi_extracted.bam 
             --OUTPUT 01_preprocess/{sample_id}/{sample_id}_umi_extracted_aligned_merged.bam 
-            --REFERENCE_SEQUENCE /Storage01/Analysis/eoneflow/service/lymphoid/reference/giab/hs37d5.fa 
+            --REFERENCE_SEQUENCE /Storage01/Analysis/eoneflow/service/myeloid/reference/giab/hs37d5.fa 
             --SORT_ORDER queryname 
             --ALIGNED_READS_ONLY true 
             --MAX_INSERTIONS_OR_DELETIONS -1 
@@ -215,7 +216,7 @@ processes:
             fgbio FilterConsensusReads 
             --input=02_umi_consensus/{sample_id}/{sample_id}_umi_consensus_unmapped.bam 
             --output=02_umi_consensus/{sample_id}/{sample_id}_umi_consensus_unmapped_filtered.bam 
-            --ref=/Storage01/Analysis/eoneflow/service/lymphoid/reference/giab/hs37d5.fa 
+            --ref=/Storage01/Analysis/eoneflow/service/myeloid/reference/giab/hs37d5.fa 
             --max-read-error-rate=0.025 
             --max-base-error-rate=0.1 
             --max-no-calls=0.1 
@@ -252,7 +253,7 @@ processes:
             -R '@RG\tID:A\tDS:KAPA_TE\tPL:ILLUMINA\tLB:{sample_id}\tSM:{sample_id}'
             -Y 
             -t {threads} 
-            /Storage01/Analysis/eoneflow/service/lymphoid/reference/giab/hs37d5.fa 
+            /Storage01/Analysis/eoneflow/service/myeloid/reference/giab/hs37d5.fa 
             02_umi_consensus/{sample_id}/{sample_id}_umi_consensus_unmapped_r1.fastq 
             02_umi_consensus/{sample_id}/{sample_id}_umi_consensus_unmapped_r2.fastq 
             > 02_umi_consensus/{sample_id}/{sample_id}_umi_consensus_mapped.sam
@@ -287,7 +288,7 @@ processes:
             --ALIGNED_BAM 02_umi_consensus/{sample_id}/{sample_id}_umi_consensus_mapped_qnsorted.bam 
             --UNMAPPED_BAM 02_umi_consensus/{sample_id}/{sample_id}_umi_consensus_unmapped_filtered_qnsorted.bam 
             --OUTPUT 02_umi_consensus/{sample_id}/{sample_id}_umi_deduped_sorted.bam 
-            --REFERENCE_SEQUENCE /Storage01/Analysis/eoneflow/service/lymphoid/reference/giab/hs37d5.fa 
+            --REFERENCE_SEQUENCE /Storage01/Analysis/eoneflow/service/myeloid/reference/giab/hs37d5.fa 
             --SORT_ORDER coordinate 
             --ADD_MATE_CIGAR true 
             --MAX_INSERTIONS_OR_DELETIONS -1
@@ -323,7 +324,7 @@ processes:
             -i 02_umi_consensus/{sample_id}/{sample_id}_umi_deduped_qnsorted.bam 
             -o 02_umi_consensus/{sample_id}/{sample_id}_umi_deduped_qnsorted_clipov.bam 
             -m 02_umi_consensus/{sample_id}/{sample_id}_umi_deduped_qnsorted_clipov_metrics.txt 
-            -r /Storage01/Analysis/eoneflow/service/lymphoid/reference/giab/hs37d5.fa
+            -r /Storage01/Analysis/eoneflow/service/myeloid/reference/giab/hs37d5.fa
 
       - name: 02j_sort_bam
         image: gatk
@@ -351,11 +352,12 @@ processes:
             gatk CollectHsMetrics 
             --INPUT 02_umi_consensus/{sample_id}/{sample_id}_umi_deduped_clipov_sorted.bam 
             --OUTPUT 03_qc/{sample_id}/{sample_id}_umi_deduped_clipov_sorted_hs_metrics.txt 
-            --REFERENCE_SEQUENCE /Storage01/Analysis/eoneflow/service/lymphoid/reference/giab/hs37d5.fa 
-            --TARGET_INTERVALS /Storage01/Analysis/eoneflow/service/lymphoid/reference/panel/edsf_1000189415_20mm_primary_targets_nochr.interval_list 
-            --BAIT_INTERVALS /Storage01/Analysis/eoneflow/service/lymphoid/reference/panel/edsf_1000189415_20mm_primary_targets_nochr.interval_list 
+            --REFERENCE_SEQUENCE /Storage01/Analysis/eoneflow/service/myeloid/reference/giab/hs37d5.fa 
+            --TARGET_INTERVALS /Storage01/Analysis/eoneflow/service/myeloid/reference/panel/edsf_1000189215_20mm_primary_targets_nochr.interval_list 
+            --BAIT_INTERVALS /Storage01/Analysis/eoneflow/service/myeloid/reference/panel/edsf_1000189215_20mm_primary_targets_nochr.interval_list 
             --VALIDATION_STRINGENCY LENIENT
             --MAX_RECORDS_IN_RAM 5000000
+
 
       - name: 03b_bam_stats
         depends_on: [02j_sort_bam]
@@ -365,9 +367,9 @@ processes:
           - -c
           - >-
             samtools stats 
-            -t /Storage01/Analysis/eoneflow/service/lymphoid/reference/panel/edsf_1000189415_20mm_primary_targets_nochr.bed
+            -t /Storage01/Analysis/eoneflow/service/myeloid/reference/panel/edsf_1000189215_20mm_primary_targets_nochr.bed
             --threads {threads}
-            01_preprocess/{sample_id}/{sample_id}_umi_aligned.bam 
+            01_preprocess/{sample_id}/{samples _id}_umi_aligned.bam 
             > 03_qc/{sample_id}/{sample_id}_umi_aligned_stats.txt && 
             samtools flagstat 
             --threads {threads}
@@ -383,7 +385,7 @@ processes:
           - >-
             bedtools coverage 
             -d 
-            -a /Storage01/Analysis/eoneflow/service/lymphoid/reference/panel/target_genes_mane_Lymphoid.bed
+            -a /Storage01/Analysis/eoneflow/service/myeloid/reference/panel/target_genes_mane_myeloid.bed
             -b 02_umi_consensus/{sample_id}/{sample_id}_umi_deduped_clipov_sorted.bam |
             bedtools groupby 
             -g 1,2,3,4,5,6,7,8,9,10 
@@ -391,7 +393,7 @@ processes:
             -o min,mean,max > 03_qc/{sample_id}/{sample_id}_mane_exon_coverage.txt && 
             bedtools coverage 
             -d 
-            -a /Storage01/Analysis/eoneflow/service/lymphoid/reference/panel/edsf_1000189415_20mm_primary_targets_nochr.bed 
+            -a /Storage01/Analysis/eoneflow/service/myeloid/reference/panel/edsf_1000189215_20mm_primary_targets_nochr.bed 
             -b 02_umi_consensus/{sample_id}/{sample_id}_umi_deduped_clipov_sorted.bam |
             bedtools groupby 
             -g 1,2,3,4 
@@ -407,8 +409,8 @@ processes:
           - >-
             VerifyBamID 
             --BamFile 02_umi_consensus/{sample_id}/{sample_id}_umi_deduped_clipov_sorted.bam 
-            --Reference /Storage01/Analysis/eoneflow/service/lymphoid/reference/giab/hs37d5.fa 
-            --SVDPrefix /Storage01/Analysis/eoneflow/service/lymphoid/reference/VerifyBamID/resource/1000g.phase3.100k.b37.vcf.gz.dat 
+            --Reference /Storage01/Analysis/eoneflow/service/myeloid/reference/giab/hs37d5.fa 
+            --SVDPrefix /Storage01/Analysis/eoneflow/service/myeloid/reference/VerifyBamID/resource/1000g.phase3.100k.b37.vcf.gz.dat 
             --Output 03_qc/{sample_id}/{sample_id}_verifybamid 
             --DisableSanityCheck 
             --NumThread {threads}
@@ -420,7 +422,8 @@ processes:
           - sh
           - -c
           - >-
-            gatk UmiAwareMarkDuplicatesWithMateCigar 
+            gatk UmiAwareMarkDuplicatesWithMateCigar
+            --TMP_DIR tmp/ 
             -I 01_preprocess/{sample_id}/{sample_id}_umi_extracted_aligned_merged.bam 
             -O /dev/null 
             -M 03_qc/{sample_id}/{sample_id}_umi_extracted_aligned_merged_marked_duplicated_metrics.txt 
@@ -436,8 +439,8 @@ processes:
           - -c
           - >-
             gatk DepthOfCoverage 
-            -R /Storage01/Analysis/eoneflow/service/lymphoid/reference/giab/hs37d5.fa 
-            -L /Storage01/Analysis/eoneflow/service/lymphoid/reference/panel/edsf_1000189415_20mm_primary_targets_nochr.interval_list 
+            -R /Storage01/Analysis/eoneflow/service/myeloid/reference/giab/hs37d5.fa 
+            -L /Storage01/Analysis/eoneflow/service/myeloid/reference/panel/edsf_1000189215_20mm_primary_targets_nochr.interval_list 
             -I 02_umi_consensus/{sample_id}/{sample_id}_umi_deduped_clipov_sorted.bam 
             -O 03_qc/{sample_id}/{sample_id}_depthofcoverage.sample_summary 
             --print-base-counts true && 
@@ -454,16 +457,31 @@ processes:
             samtools depth 
             --threads {threads}
             -a 
-            -b /Storage01/Analysis/eoneflow/service/lymphoid/reference/panel/edsf_1000189415_20mm_primary_targets_nochr.bed
+            -b /Storage01/Analysis/eoneflow/service/myeloid/reference/panel/edsf_1000189215_20mm_primary_targets_nochr.bed
             -o 03_qc/{sample_id}/{sample_id}_target_panel_depth.txt 
             02_umi_consensus/{sample_id}/{sample_id}_umi_deduped_clipov_sorted.bam
+      
+      - name: 03h_bcf_call
+        depends_on: [02j_sort_bam]
+        image: bcftools
+        command:
+          - sh
+          - -c
+          - >-
+            bcftools mpileup
+            -a AD,DP
+            -f /Storage01/Analysis/eoneflow/service/myeloid/reference/giab/hs37d5.fa
+            -R /Storage01/Analysis/eoneflow/service/myeloid/reference/baf/tp53_baf.vcf
+            02_umi_consensus/{sample_id}/{sample_id}_umi_deduped_clipov_sorted.bam |            
+            bcftools call 
+            -m -A -O z -o 03_qc/{sample_id}/{sample_id}_tp53_baf.vcf
 
   - name: 04_artdeco
     strategy: batch
     steps:
       - name: 04a_artdeco
         image: artdeco
-        depends_on: []
+        depends_on: [03f_depth_of_coverage]
         command:
           - sh
           - -c
@@ -471,7 +489,7 @@ processes:
             readlink -f 03_qc/*/*.cov | awk -F'/' '{print $(NF-1), $0}' > 04_artdeco/CoveragePath.txt &&
             ART-DeCo.pl 
             -c 50
-            -a /Storage01/Analysis/eoneflow/service/lymphoid/reference/artdeco/target_genes_mane_callable_region.tsv
+            -a /Storage01/Analysis/eoneflow/service/myeloid/reference/artdeco/target_genes_mane_callable_region.tsv
             -d 04_artdeco
             -i 04_artdeco/CoveragePath.txt
             -o artdeco
@@ -487,12 +505,12 @@ processes:
           - -c
           - >-
             gatk Mutect2 
-            -R /Storage01/Analysis/eoneflow/service/lymphoid/reference/giab/hs37d5.fa 
+            -R /Storage01/Analysis/eoneflow/service/myeloid/reference/giab/hs37d5.fa 
             -I 02_umi_consensus/{sample_id}/{sample_id}_umi_deduped_clipov_sorted.bam 
             -O 05_variantcalling/{sample_id}/{sample_id}_mutect2.vcf 
-            --intervals /Storage01/Analysis/eoneflow/service/lymphoid/reference/panel/target_genes_mane_Lymphoid.bed 
+            --intervals /Storage01/Analysis/eoneflow/service/myeloid/reference/panel/target_genes_mane_myeloid.bed 
             -ip 1000 
-            --germline-resource /Storage01/Analysis/eoneflow/service/lymphoid/reference/gatk-best-practices/af-only-gnomad.raw.sites.vcf 
+            --germline-resource /Storage01/Analysis/eoneflow/service/myeloid/reference/gatk-best-practices/af-only-gnomad.raw.sites.vcf 
             --f1r2-tar-gz 05_variantcalling/{sample_id}/{sample_id}_f1r2.tar.gz 
             --genotype-germline-sites true 
             --native-pair-hmm-threads {threads} && 
@@ -501,14 +519,14 @@ processes:
             -O 05_variantcalling/{sample_id}/{sample_id}_read-orientation-model.tar.gz && 
             gatk GetPileupSummaries 
             -I 02_umi_consensus/{sample_id}/{sample_id}_umi_deduped_clipov_sorted.bam 
-            -V /Storage01/Analysis/eoneflow/service/lymphoid/reference/gatk-best-practices/af-only-gnomad.af5.sites.vcf.gz 
-            -L /Storage01/Analysis/eoneflow/service/lymphoid/reference/gatk-best-practices/af-only-gnomad.af5.sites.vcf.gz 
+            -V /Storage01/Analysis/eoneflow/service/myeloid/reference/gatk-best-practices/af-only-gnomad.af5.sites.vcf.gz 
+            -L /Storage01/Analysis/eoneflow/service/myeloid/reference/gatk-best-practices/af-only-gnomad.af5.sites.vcf.gz 
             -O 05_variantcalling/{sample_id}/{sample_id}_pileups.table && 
             gatk CalculateContamination 
             -I 05_variantcalling/{sample_id}/{sample_id}_pileups.table 
             -O 05_variantcalling/{sample_id}/{sample_id}_contamination.table && 
             gatk FilterMutectCalls 
-            -R /Storage01/Analysis/eoneflow/service/lymphoid/reference/giab/hs37d5.fa 
+            -R /Storage01/Analysis/eoneflow/service/myeloid/reference/giab/hs37d5.fa 
             -V 05_variantcalling/{sample_id}/{sample_id}_mutect2.vcf 
             -O 05_variantcalling/{sample_id}/{sample_id}_mutect2_filtered.vcf 
             --ob-priors 05_variantcalling/{sample_id}/{sample_id}_read-orientation-model.tar.gz 
@@ -522,14 +540,14 @@ processes:
           - -c
           - >-
             bcftools norm 
-            -f /Storage01/Analysis/eoneflow/service/lymphoid/reference/giab/hs37d5.fa 
+            -f /Storage01/Analysis/eoneflow/service/myeloid/reference/giab/hs37d5.fa 
             -m -any -O v
             05_variantcalling/{sample_id}/{sample_id}_mutect2_filtered.vcf | 
             bcftools annotate
             -x INFO/RU,FORMAT/SB,FORMAT/FT 
             --rename-annots <(printf "FORMAT/AD MUTECT_AD\nFORMAT/DP MUTECT_DP") 
             -O v - |
-            awk -f /Storage01/Analysis/eoneflow/service/lymphoid/reference/add_ft_tag.awk |
+            awk -f /Storage01/Analysis/eoneflow/service/myeloid/reference/add_ft_tag.awk |
             bcftools reheader -s <(echo -e "MUTECT2") - |
             bcftools view -O z -o 05_variantcalling/{sample_id}/{sample_id}_mutect2_filtered_norm.vcf.gz &&
             bcftools index 05_variantcalling/{sample_id}/{sample_id}_mutect2_filtered_norm.vcf.gz
@@ -542,8 +560,8 @@ processes:
           - -c
           - >-
             samtools mpileup 
-            --fasta-ref /Storage01/Analysis/eoneflow/service/lymphoid/reference/giab/hs37d5.fa 
-            --positions /Storage01/Analysis/eoneflow/service/lymphoid/reference/panel/target_genes_mane_Lymphoid.bed 
+            --fasta-ref /Storage01/Analysis/eoneflow/service/myeloid/reference/giab/hs37d5.fa 
+            --positions /Storage01/Analysis/eoneflow/service/myeloid/reference/panel/target_genes_mane_myeloid.bed 
             --max-depth 100000 
             --no-BAQ 
             --min-BQ 20 
@@ -589,7 +607,7 @@ processes:
             -I 05_variantcalling/{sample_id}/{sample_id}_varscan2_snps.vcf 
             -I 05_variantcalling/{sample_id}/{sample_id}_varscan2_indels.vcf 
             -O 05_variantcalling/{sample_id}/{sample_id}_varscan2_merged.vcf 
-            -D /Storage01/Analysis/eoneflow/service/lymphoid/reference/giab/hs37d5.dict
+            -D /Storage01/Analysis/eoneflow/service/myeloid/reference/giab/hs37d5.dict
 
       - name: 05f_varscan_norm
         depends_on: [05e_merge_varscan]
@@ -599,14 +617,14 @@ processes:
           - -c
           - >-
             bcftools norm 
-            -f /Storage01/Analysis/eoneflow/service/lymphoid/reference/giab/hs37d5.fa 
+            -f /Storage01/Analysis/eoneflow/service/myeloid/reference/giab/hs37d5.fa 
             -m -any -O v
             05_variantcalling/{sample_id}/{sample_id}_varscan2_merged.vcf | 
             bcftools annotate
             -x INFO/RU,FORMAT/SB,FORMAT/FT 
             --rename-annots <(printf "FORMAT/AD VARSCAN2_AD\nFORMAT/DP VARSCAN2_DP\nFORMAT/RD VARSCAN2_RD") 
             -O v - |
-            awk -f /Storage01/Analysis/eoneflow/service/lymphoid/reference/add_ft_tag.awk |
+            awk -f /Storage01/Analysis/eoneflow/service/myeloid/reference/add_ft_tag.awk |
             bcftools reheader -s <(echo -e "VARSCAN2") - |
             bcftools view -O z -o 05_variantcalling/{sample_id}/{sample_id}_varscan2_merged_norm.vcf.gz &&
             bcftools index 05_variantcalling/{sample_id}/{sample_id}_varscan2_merged_norm.vcf.gz
@@ -627,7 +645,55 @@ processes:
             bcftools index 
             -f 
             -t 05_variantcalling/{sample_id}/{sample_id}_merged_norm.vcf.gz
-  
+      
+      - name: 05h_pindel
+        image: pindel
+        depends_on: [02j_sort_bam]
+        command:
+          - sh
+          - -c
+          - >-
+            RAW_INSERT_SIZE=$(grep -E "^SN.*insert size average" "03_qc/{sample_id}/{sample_id}_umi_aligned_stats.txt" | cut -f3 | cut -d. -f1) &&
+            INSERT_SIZE=$((RAW_INSERT_SIZE + 200)) &&
+            echo insert size: $RAW_INSERT_SIZE + 200 = $INSERT_SIZE &&
+            echo "02_umi_consensus/{sample_id}/{sample_id}_umi_deduped_clipov_sorted.bam $INSERT_SIZE {sample_id}" > 05_variantcalling/{sample_id}/{sample_id}_pindel.config &&
+            pindel 
+            -f /Storage01/Analysis/eoneflow/service/myeloid/reference/giab/hs37d5.fa 
+            -i 05_variantcalling/{sample_id}/{sample_id}_pindel.config
+            -o 05_variantcalling/{sample_id}/
+            -c 13
+            --anchor_quality 30
+            -T {threads} &&                        
+            pindel2vcf
+            -P 05_variantcalling/{sample_id}/
+            -r /Storage01/Analysis/eoneflow/service/myeloid/reference/giab/hs37d5.fa
+            -R GRCh37
+            -e 5 
+            -G 
+            -d $(date +%Y%m%d) 
+            -v 05_variantcalling/{sample_id}/{sample_id}_pindel.vcf            
+    
+      - name: 05i_flt3_itd_ext
+        image: flt3_itd_ext
+        depends_on: [02j_sort_bam]
+        command:
+          - sh
+          - -c
+          - >-
+            cd /opt/FLT3_ITD_ext/ &&
+            flt3_itd_ext.pl
+            --bam {run_dir}/02_umi_consensus/{sample_id}/{sample_id}_umi_deduped_clipov_sorted.bam
+            --output {run_dir}/05_variantcalling/{sample_id}
+            || { r=$?;
+            outdir="{run_dir}/05_variantcalling/{sample_id}";
+            none_vcf="$outdir/{sample_id}_umi_deduped_clipov_sorted_FLT3_ITD_none.vcf";
+            if [ -f "$none_vcf" ] ; then
+              echo "[05i_flt3_itd_ext] Treating as success: none.vcf exists (script exit code $r).";
+              exit 0;
+            fi;
+            echo "[05i_flt3_itd_ext] Script failed and none.vcf not found (exit code $r).";
+            exit $r; }
+
   - name: 06_annotation
     strategy: per_sample
     steps:
@@ -641,11 +707,11 @@ processes:
             vep 
             -i 05_variantcalling/{sample_id}/{sample_id}_merged_norm.vcf.gz
             -o 06_annotation/{sample_id}/{sample_id}_vep.vcf
-            --fasta /Storage01/Analysis/eoneflow/service/lymphoid/reference/giab/hs37d5.fa 
+            --fasta /Storage01/Analysis/eoneflow/service/myeloid/reference/giab/hs37d5.fa 
             --vcf 
             --cache
-            --dir_cache /Storage01/Analysis/eoneflow/service/lymphoid/reference/vep
-            --dir_plugins /Storage01/Analysis/eoneflow/service/lymphoid/reference/vep/Plugins 
+            --dir_cache /Storage01/Analysis/eoneflow/service/myeloid/reference/vep
+            --dir_plugins /Storage01/Analysis/eoneflow/service/myeloid/reference/vep/Plugins 
             --plugin NMD
             --assembly GRCh37
             --hgvsg
@@ -681,7 +747,7 @@ processes:
         command:
           - sh
           - -c
-          - python /Storage01/Analysis/eoneflow/service/lymphoid/script//spliceai_split.py --run-dir {run_dir} --sample-id {sample_id}
+          - python /Storage01/Analysis/eoneflow/service/myeloid/reference/script//spliceai_split.py --run-dir {run_dir} --sample-id {sample_id}
 
       - name: 06d_spliceai_run
         image: spliceai
@@ -693,7 +759,7 @@ processes:
             spliceai
             -I 06_annotation/{sample_id}/{sample_id}_spliceai_filtered.vcf
             -O 06_annotation/{sample_id}/{sample_id}_spliceai_result.vcf
-            -R /Storage01/Analysis/eoneflow/service/lymphoid/reference/giab/hs37d5.fa
+            -R /Storage01/Analysis/eoneflow/service/myeloid/reference/giab/hs37d5.fa
             -A grch37
 
       - name: 06e_spliceai_merge
@@ -702,29 +768,56 @@ processes:
         command:
           - sh
           - -c
-          - python /Storage01/Analysis/eoneflow/service/lymphoid/script/spliceai_merge.py --run-dir {run_dir} --sample-id {sample_id}
+          - python /Storage01/Analysis/eoneflow/service/myeloid/reference/script/spliceai_merge.py --run-dir {run_dir} --sample-id {sample_id}
   
+      - name: 06f_pindel_vep
+        image: vep
+        depends_on: [05h_pindel]
+        command:
+          - sh
+          - -c
+          - >-
+            vep
+            -i 05_variantcalling/{sample_id}/{sample_id}_pindel.vcf
+            -o 06_annotation/{sample_id}/{sample_id}_pindel_vep.vcf
+            --fasta /Storage01/Analysis/eoneflow/service/myeloid/reference/giab/hs37d5.fa
+            --vcf
+            --cache
+            --dir_cache /Storage01/Analysis/eoneflow/service/myeloid/reference/vep
+            --dir_plugins /Storage01/Analysis/eoneflow/service/myeloid/reference/vep/Plugins
+            --assembly GRCh37
+            --hgvsg
+            --offline
+            --merged
+            --everything
+            --fork {threads}
+            --pick
+            --pick_order canonical,refseq,length
+            --force_overwrite
+
   - name: 07_final_sample_result
     strategy: per_sample    
     steps:
       - name: 07a_final_sample
         image: python
+        depends_on: [03a_collect_hs_metrics, 03b_bam_stats, 03c_exon_coverage, 03d_verifybamid, 03e_umi_mark_dups, 03f_depth_of_coverage, 03g_target_panel_depth, 03h_bcf_call, 05g_merge_variants, 05h_pindel, 05i_flt3_itd_ext, 06a_vep, 06b_nirvana, 06c_spliceai_split, 06d_spliceai_run, 06e_spliceai_merge]
         command:
           - sh
           - -c
           - >-
-            pip install --no-cache-dir -r /Storage01/Analysis/eoneflow/service/lymphoid/reference/requirements.txt && 
-            python /Storage01/Analysis/eoneflow/service/lymphoid/script/final_sample_result.py --run-dir {run_dir} --sample {sample_id}
+            pip install --no-cache-dir -r /Storage01/Analysis/eoneflow/service/myeloid/reference/requirements.txt && 
+            python /Storage01/Analysis/eoneflow/service/myeloid/reference/script/final_sample_result.py --run-dir {run_dir} --sample {sample_id}
   
   - name: 08_final_batch_result
     strategy: batch
     steps:
       - name: 08a_final_batch
         image: python
+        depends_on: []
         command:
           - sh
           - -c
           - >-
-            pip install --no-cache-dir -r /Storage01/Analysis/eoneflow/service/lymphoid/reference/requirements.txt && 
-            python /Storage01/Analysis/eoneflow/service/lymphoid/script/final_batch_result.py --run-dir {run_dir}
+            pip install --no-cache-dir -r /Storage01/Analysis/eoneflow/service/myeloid/reference/requirements.txt && 
+            python /Storage01/Analysis/eoneflow/service/myeloid/reference/script/final_batch_result.py --run-dir {run_dir}
         

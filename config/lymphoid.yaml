@@ -7,8 +7,8 @@
 # 이전 프로세스 출력: {그룹명_output}/파일 (스텝별 폴더 없이 그룹 폴더 하나에만)
 
 version:
-  name: myeloid 
-  description: "myeloid NGS pipeline"
+  name: lymphoid 
+  description: "lymphoid NGS pipeline"
   version: "26.3.1"
   release_date: 2026-03-04
   creator: "kwnam"
@@ -352,8 +352,8 @@ processes:
             --INPUT 02_umi_consensus/{sample_id}/{sample_id}_umi_deduped_clipov_sorted.bam 
             --OUTPUT 03_qc/{sample_id}/{sample_id}_umi_deduped_clipov_sorted_hs_metrics.txt 
             --REFERENCE_SEQUENCE /Storage01/Analysis/eoneflow/service/lymphoid/reference/giab/hs37d5.fa 
-            --TARGET_INTERVALS /Storage01/Analysis/eoneflow/service/lymphoid/reference/panel/edsf_1000189215_20mm_primary_targets_nochr.interval_list 
-            --BAIT_INTERVALS /Storage01/Analysis/eoneflow/service/lymphoid/reference/panel/edsf_1000189215_20mm_primary_targets_nochr.interval_list 
+            --TARGET_INTERVALS /Storage01/Analysis/eoneflow/service/lymphoid/reference/panel/edsf_1000189415_20mm_primary_targets_nochr.interval_list 
+            --BAIT_INTERVALS /Storage01/Analysis/eoneflow/service/lymphoid/reference/panel/edsf_1000189415_20mm_primary_targets_nochr.interval_list 
             --VALIDATION_STRINGENCY LENIENT
             --MAX_RECORDS_IN_RAM 5000000
 
@@ -365,7 +365,7 @@ processes:
           - -c
           - >-
             samtools stats 
-            -t /Storage01/Analysis/eoneflow/service/lymphoid/reference/panel/edsf_1000189215_20mm_primary_targets_nochr.bed
+            -t /Storage01/Analysis/eoneflow/service/lymphoid/reference/panel/edsf_1000189415_20mm_primary_targets_nochr.bed
             --threads {threads}
             01_preprocess/{sample_id}/{sample_id}_umi_aligned.bam 
             > 03_qc/{sample_id}/{sample_id}_umi_aligned_stats.txt && 
@@ -383,7 +383,7 @@ processes:
           - >-
             bedtools coverage 
             -d 
-            -a /Storage01/Analysis/eoneflow/service/lymphoid/reference/panel/target_genes_mane.bed
+            -a /Storage01/Analysis/eoneflow/service/lymphoid/reference/panel/target_genes_mane_Lymphoid.bed
             -b 02_umi_consensus/{sample_id}/{sample_id}_umi_deduped_clipov_sorted.bam |
             bedtools groupby 
             -g 1,2,3,4,5,6,7,8,9,10 
@@ -391,7 +391,7 @@ processes:
             -o min,mean,max > 03_qc/{sample_id}/{sample_id}_mane_exon_coverage.txt && 
             bedtools coverage 
             -d 
-            -a /Storage01/Analysis/eoneflow/service/lymphoid/reference/panel/edsf_1000189215_20mm_primary_targets_nochr.bed 
+            -a /Storage01/Analysis/eoneflow/service/lymphoid/reference/panel/edsf_1000189415_20mm_primary_targets_nochr.bed 
             -b 02_umi_consensus/{sample_id}/{sample_id}_umi_deduped_clipov_sorted.bam |
             bedtools groupby 
             -g 1,2,3,4 
@@ -421,6 +421,7 @@ processes:
           - -c
           - >-
             gatk UmiAwareMarkDuplicatesWithMateCigar 
+            --TMP_DIR tmp/ 
             -I 01_preprocess/{sample_id}/{sample_id}_umi_extracted_aligned_merged.bam 
             -O /dev/null 
             -M 03_qc/{sample_id}/{sample_id}_umi_extracted_aligned_merged_marked_duplicated_metrics.txt 
@@ -437,7 +438,7 @@ processes:
           - >-
             gatk DepthOfCoverage 
             -R /Storage01/Analysis/eoneflow/service/lymphoid/reference/giab/hs37d5.fa 
-            -L /Storage01/Analysis/eoneflow/service/lymphoid/reference/panel/edsf_1000189215_20mm_primary_targets_nochr.interval_list 
+            -L /Storage01/Analysis/eoneflow/service/lymphoid/reference/panel/edsf_1000189415_20mm_primary_targets_nochr.interval_list 
             -I 02_umi_consensus/{sample_id}/{sample_id}_umi_deduped_clipov_sorted.bam 
             -O 03_qc/{sample_id}/{sample_id}_depthofcoverage.sample_summary 
             --print-base-counts true && 
@@ -454,7 +455,7 @@ processes:
             samtools depth 
             --threads {threads}
             -a 
-            -b /Storage01/Analysis/eoneflow/service/lymphoid/reference/panel/edsf_1000189215_20mm_primary_targets_nochr.bed
+            -b /Storage01/Analysis/eoneflow/service/lymphoid/reference/panel/edsf_1000189415_20mm_primary_targets_nochr.bed
             -o 03_qc/{sample_id}/{sample_id}_target_panel_depth.txt 
             02_umi_consensus/{sample_id}/{sample_id}_umi_deduped_clipov_sorted.bam
 

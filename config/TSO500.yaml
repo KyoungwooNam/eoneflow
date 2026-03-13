@@ -1,0 +1,291 @@
+# heme NGS 파이프라인 재구성 (YAML 전용, Python 미사용)
+#
+# 전제:
+#   - bind_base = 프로젝트 루트. reference는 /work/reference 에 마운트.
+#   - CSV: sample_id, fastq_r1, fastq_r2
+# 병렬 후 merge: depends_on: [프로세스명,...] 지정 시 해당들이 모두 완료된 뒤 실행.
+# 이전 프로세스 출력: {그룹명_output}/파일 (스텝별 폴더 없이 그룹 폴더 하나에만)
+
+version:
+  name: tso500
+  description: "TSO500 NGS pipeline"
+  version: "26.3.1"
+  release_date: 2026-03-11
+  creator: "kwnam"
+
+settings:
+  threads: 15
+  memory: 32G
+  partition: cal #cal, dragen, main
+  nodelist: cal01 #cal01, cal02, dragen01, main01
+  scheduler: slurm #slurm, bsub, qsub
+  container: apptainer #apptainer, singularity, docker, podman, k8s
+
+
+# 컨테이너 이미지 한 번만 정의. process에서는 image: 키이름 만 지정
+images:  
+  bwa: docker://nkw0228/bwa:v0.7.19
+  samtools: docker://nkw0228/samtools:1.23
+  bcftools: docker://nkw0228/bcftools:1.23
+  bedtools: docker://nkw0228/bedtools:v2.31.1  
+  fastp: docker://nkw0228/fastp:v1.1.0
+  gatk: docker://broadinstitute/gatk:4.4.0.0
+  manta: docker://nkw0228/manta:v1.6.0
+  strelka: docker://nkw0228/strelka:v2.9.10
+  pindel: docker://nkw0228/pindel:v0.2.5b8
+  varscan: docker://nkw0228/varscan:v2.4.6
+  fgbio: docker://nkw0228/fgbio:3.1.1
+  spliceai: docker://nkw0228/spliceai:v1.3.1
+  verifybamid: docker://nkw0228/verifybamid:2.0.1
+  artdeco: docker://nkw0228/artdeco:v1.1
+  happy: docker://nkw0228/happy:v0.3.15
+  vep: docker://ensemblorg/ensembl-vep:release_115.2
+  python: docker://python:3.10
+  flt3_itd_ext: docker://nkw0228/flt3_itd_ext:master
+  cnvkit: docker://etal/cnvkit:0.9.13
+  hmmcopy: docker://getwilds/hmmcopy:1.0.0
+  arriba: docker://nkw0228/arriba:v2.5.1
+  ichorCNA: docker://getwilds/ichorcna:0.2.0
+
+
+# 권장 구조: processes(그룹) 안에 steps(실행 스텝) 정의.
+# 출력 경로: data/{csv_stem}/{sample_id}/{process명}/ (스텝별 폴더 없음)
+processes:
+  - name: 01_tso500
+    strategy: batch
+    steps:
+      - name: 01a_tso500
+        image: none
+        partition: dragen
+        nodelist: dragen01
+        depends_on: []
+        threads: 33
+        command: 
+          - sh 
+          - -c
+          - >-
+            /usr/local/bin/DRAGEN_TSO500-2.6.1.sh --runFolder /Storage02/Sequencing/Novaseq6000Dx_ADX00161/{run_id} --analysisFolder {run_dir}/01_tso500
+        
+  - name: 02_annotation
+    steps:
+      - name: 02a_nirvana_dna
+        image: none
+        partition: dragen
+        nodelist: dragen01        
+        depends_on: [01a_tso500]
+        tags: [DNA]
+        command:
+          - sh
+          - -c
+          - >-
+            /opt/dragen/4.4.6/share/nirvana/Nirvana
+            --cache /staging/illumina/nirvana_251125/Cache/
+            --ref /staging/illumina/nirvana_251125/References/Homo_sapiens.GRCh37.Nirvana.dat
+            --sd /staging/illumina/nirvana_251125/SupplementaryAnnotation/GRCh37/
+            --versions-config /staging/illumina/nirvana_251125/GRCh37_annotation_config.json
+            --in 01_tso500/Logs_Intermediates/DnaDragenCaller/{sample_id}/{sample_id}.hard-filtered.vcf.gz
+            --out 02_annotation/{sample_id}/{sample_id}_hard-filtered
+
+      - name: 02b_nirvana_rna
+        image: none
+        partition: dragen
+        nodelist: dragen01        
+        depends_on: [01a_tso500]
+        tags: [RNA]
+        command:
+          - sh
+          - -c
+          - >-
+            /opt/dragen/4.4.6/share/nirvana/Nirvana
+            --cache /staging/illumina/nirvana_251125/Cache/
+            --ref /staging/illumina/nirvana_251125/References/Homo_sapiens.GRCh37.Nirvana.dat
+            --sd /staging/illumina/nirvana_251125/SupplementaryAnnotation/GRCh37/
+            --versions-config /staging/illumina/nirvana_251125/GRCh37_annotation_config.json
+            --in 01_tso500/Logs_Intermediates/RnaDragenCaller/{sample_id}/{sample_id}.fusion_candidates.vcf.gz
+            --out 02_annotation/{sample_id}/{sample_id}_fusion_candidates &&
+            /opt/dragen/4.4.6/share/nirvana/Nirvana
+            --cache /staging/illumina/nirvana_251125/Cache/
+            --ref /staging/illumina/nirvana_251125/References/Homo_sapiens.GRCh37.Nirvana.dat
+            --sd /staging/illumina/nirvana_251125/SupplementaryAnnotation/GRCh37/
+            --versions-config /staging/illumina/nirvana_251125/GRCh37_annotation_config.json
+            --in 01_tso500/Logs_Intermediates/RnaSpliceVariantCalling/{sample_id}/{sample_id}_SpliceVariants.vcf
+            --out 02_annotation/{sample_id}/{sample_id}_splice_variants
+
+      # SpliceAI: 1) 분리 2) 실행 3) 합치기
+      - name: 02c_spliceai_split
+        image: python
+        depends_on: [02a_nirvana_dna]
+        tags: [DNA]
+        command:
+          - sh
+          - -c
+          - python /Storage01/Analysis/eoneflow/service/tso500/reference/script/spliceai_split.py --run-dir {run_dir} --sample-id {sample_id}
+
+      - name: 02d_spliceai_run
+        image: spliceai
+        depends_on: [02c_spliceai_split]
+        tags: [DNA]
+        command:
+          - sh
+          - -c
+          - >-
+            spliceai
+            -I 02_annotation/{sample_id}/{sample_id}_spliceai_filtered.vcf
+            -O 02_annotation/{sample_id}/{sample_id}_spliceai_result.vcf
+            -R /Storage01/Analysis/eoneflow/service/tso500/reference/dragen/genome.fa
+            -A grch37
+
+      - name: 02e_spliceai_merge
+        image: python
+        depends_on: [02d_spliceai_run]
+        tags: [DNA]
+        command:
+          - sh
+          - -c
+          - python /Storage01/Analysis/eoneflow/service/tso500/reference/script/spliceai_merge.py --run-dir {run_dir} --sample-id {sample_id}
+            
+      - name: 02f_vep
+        image: vep
+        depends_on: [01a_tso500]
+        tags: [DNA]
+        command:
+          - sh
+          - -c
+          - >-
+            vep
+            -i 01_tso500/Logs_Intermediates/DnaDragenCaller/{sample_id}/{sample_id}.hard-filtered.vcf.gz
+            --tab
+            -o 02_annotation/{sample_id}/{sample_id}_vep.txt
+            --cache
+            --dir_cache /Storage01/Analysis/eoneflow/service/tso500/reference/vep/
+            --dir_plugins /Storage01/Analysis/eoneflow/service/tso500/reference/vep/Plugins/
+            --plugin NMD
+            --assembly GRCh37
+            --hgvsg
+            --offline
+            --merged
+            --everything
+            --fork {threads}
+            --pick
+            --pick_order canonical,refseq,length
+            --force_overwrite
+      
+      - name: 02g_depth_of_coverage
+        image: gatk
+        depends_on: [01a_tso500]
+        tags: [DNA]
+        command:
+          - sh
+          - -c
+          - >-
+            gatk DepthOfCoverage
+            -R /Storage01/Analysis/eoneflow/service/tso500/reference/dragen/genome.fa
+            -L /Storage01/Analysis/eoneflow/service/tso500/reference/dragen/TST500C_art_deco_callable_region.bed
+            -I 01_tso500/Logs_Intermediates/DnaDragenCaller/{sample_id}/{sample_id}.bam            
+            -O 02_annotation/{sample_id}/{sample_id}_depthofcoverage.sample_summary
+            --print-base-counts true &&
+            awk -F',' '{print $1 "\t" $NF}' 02_annotation/{sample_id}/{sample_id}_depthofcoverage.sample_summary
+            > 02_annotation/{sample_id}/{sample_id}_depthofcoverage.cov
+
+      - name: 02h_readcounter
+        image: hmmcopy
+        depends_on: [01a_tso500]
+        tags: [DNA]
+        command:
+          - sh
+          - -c
+          - >-
+            readCounter
+            --window 500000
+            --quality 20
+            --chromosome chr1,chr2,chr3,chr4,chr5,chr6,chr7,chr8,chr9,chr10,chr11,chr12,chr13,chr14,chr15,chr16,chr17,chr18,chr19,chr20,chr21,chr22,chrX,chrY            
+            01_tso500/Logs_Intermediates/DnaDragenCaller/{sample_id}/{sample_id}.bam > 02_annotation/{sample_id}/{sample_id}.wig
+
+      - name: 02i_ichorCNA
+        image: ichorCNA
+        depends_on: [02h_readcounter]
+        tags: [DNA]
+        command:
+          - sh
+          - -c
+          - >-
+            Rscript /usr/local/bin/ichorCNA/scripts/runIchorCNA.R
+            --id {sample_id}
+            --WIG 02_annotation/{sample_id}/{sample_id}.wig
+            --maxCN 5
+            --gcWig /Storage01/Analysis/eoneflow/service/tso500/reference/tmp/gc_hg19_500kb.wig
+            --mapWig /Storage01/Analysis/eoneflow/service/tso500/reference/tmp/map_hg19_500kb.wig
+            --centromere /Storage01/Analysis/eoneflow/service/tso500/reference/tmp/GRCh37.p13_centromere_UCSC-gapTable.txt
+            --normalPanel /Storage01/Analysis/eoneflow/service/tso500/reference/tmp/panelOfNormals_500kb_median.rds
+            --estimateNormal True
+            --estimatePloidy True
+            --outDir 02_annotation/{sample_id}            
+      
+      - name: 02j_arriba
+        image: arriba
+        depends_on: [01a_tso500]
+        tags: [RNA]
+        command:
+          - sh
+          - -c
+          - >-
+            /arriba_v2.5.1/arriba
+            -a /Storage01/Analysis/eoneflow/service/tso500/reference/dragen/genome.fa
+            -g /Storage01/Analysis/eoneflow/service/tso500/reference/arriba/RefSeq_hg19.gtf
+            -k /Storage01/Analysis/eoneflow/service/tso500/reference/arriba/known_fusions_hg19_hs37d5_GRCh37_v2.5.1.tsv.gz
+            -x 01_tso500/Logs_Intermediates/RnaDragenCaller/{sample_id}/{sample_id}.bam
+            -b /Storage01/Analysis/eoneflow/service/tso500/reference/arriba/blacklist_hg19_hs37d5_GRCh37_v2.5.1.tsv.gz
+            -o 02_annotation/{sample_id}/{sample_id}_arriba.txt &&
+            /arriba_v2.5.1/draw_fusions.R 
+            --fusions=02_annotation/{sample_id}/{sample_id}_arriba.txt
+            --annotation=/Storage01/Analysis/eoneflow/service/tso500/reference/arriba/RefSeq_hg19.gtf
+            --output=02_annotation/{sample_id}/{sample_id}_arriba.pdf
+            --alignments=01_tso500/Logs_Intermediates/RnaDragenCaller/{sample_id}/{sample_id}.bam
+            --cytobands=/Storage01/Analysis/eoneflow/service/tso500/reference/arriba/cytobands_hg19_hs37d5_GRCh37_v2.5.1.tsv
+            --proteinDomains=/Storage01/Analysis/eoneflow/service/tso500/reference/arriba/protein_domains_hg19_hs37d5_GRCh37_v2.5.1.gff3
+            --sampleName={sample_id}
+    
+  - name: 03_artdeco
+    strategy: batch
+    steps:
+      - name: 03a_artdeco
+        image: artdeco
+        depends_on: []
+        command:
+          - sh
+          - -c
+          - >-            
+            readlink -f 02_annotation/*/*.cov | awk -F'/' '{print $(NF-1), $0}' > 03_artdeco/CoveragePath.txt &&
+            ART-DeCo.pl 
+            -c 50
+            -a /Storage01/Analysis/eoneflow/service/tso500/reference/dragen/TST500C_art_deco_callable_region.tsv
+            -d 03_artdeco
+            -i 03_artdeco/CoveragePath.txt
+            -o artdeco
+
+  - name: 04_final_sample_report
+    steps:
+      - name: 04a_final_sample_report
+        image: python
+        depends_on: [02a_nirvana_dna, 02e_spliceai_merge, 02i_ichorCNA, 03a_artdeco]
+        tags: [DNA]
+        command:
+          - sh
+          - -c
+          - >-
+            pip install --no-cache-dir -r /Storage01/Analysis/eoneflow/service/tso500/reference/requirements.txt && 
+            python /Storage01/Analysis/eoneflow/service/tso500/reference/script/final_sample_result.py --run-dir {run_dir}  --sample_id {sample_id}
+
+  - name: 05_final_batch_result
+    strategy: batch
+    steps:
+      - name: 05a_final_batch_result
+        image: python
+        depends_on: [04a_final_sample_report]
+        command:
+          - sh
+          - -c
+          - >-
+            pip install --no-cache-dir -r /Storage01/Analysis/eoneflow/service/tso500/reference/requirements.txt && 
+            python /Storage01/Analysis/eoneflow/service/tso500/reference/script/final_batch_result.py --run-dir {run_dir}
+            

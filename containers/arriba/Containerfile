@@ -1,0 +1,74 @@
+# Arriba Containerfile
+#
+# Arriba (Fast and accurate gene fusion detection from RNA-Seq data) 이미지를
+# 빌드하기 위한 Containerfile.
+#
+# 빌드 방법:
+#   podman build --build-arg ARRIBA_VERSION=v2.5.1 \
+#                -f containers/arriba/Containerfile \
+#                -t nkw0228/arriba:v2.5.1 .
+#
+# 또는 build.sh 스크립트 사용 (권장):
+#   ./containers/arriba/build.sh --version v2.5.1
+#
+# Arriba는 GitHub Releases에서 tarball로 배포됩니다.
+# git clone은 blacklist 등 DB 파일이 포함되지 않으므로 사용하지 않습니다.
+# ARRIBA_VERSION 빌드 인자로 릴리스 태그(예: v2.5.1)를 지정할 수 있습니다.
+#
+# @author Bioinformatics Team
+# @date 2026-03-12
+
+FROM ubuntu:noble
+
+# 빌드 인자: Arriba 버전 (기본값: v2.5.1)
+ARG ARRIBA_VERSION=v2.5.1
+
+# 환경 변수 설정
+ENV DEBIAN_FRONTEND=noninteractive
+ENV TAR_OPTIONS="--no-same-owner"
+
+# 의존성 설치 (STAR, samtools, R 패키지 등)
+RUN apt-get update -y && \
+    apt-get install -y --no-install-recommends \
+        wget \
+        ca-certificates \
+        rna-star \
+        samtools \
+        r-base \
+        r-cran-circlize \
+        r-bioc-genomicalignments \
+        r-bioc-genomicranges \
+        libxml2 \
+        && \
+    apt-get clean && \
+    rm -rf /var/lib/apt/lists/*
+
+# Arriba 릴리스 tarball 다운로드 및 압축 해제
+# 참고: 공식 문서에서 git clone 사용 비권장 (blacklist 등 DB 미포함)
+RUN wget -qO - "https://github.com/suhrig/arriba/releases/download/${ARRIBA_VERSION}/arriba_${ARRIBA_VERSION}.tar.gz" | \
+    tar -xzf - --exclude='arriba*/.git'
+
+# download_references.sh 래퍼 스크립트
+RUN echo '#!/bin/bash\n\
+cd /references\n\
+/arriba*/download_references.sh "$1" && \\\n\
+ASSEMBLY=$(sed -e "s/viral+.*//" -e "s/+.*//" <<<"$1") && \\\n\
+cp /arriba*/database/*$ASSEMBLY* /references' > /usr/local/bin/download_references.sh && \
+    chmod a+x /usr/local/bin/download_references.sh
+
+# run_arriba.sh 래퍼 스크립트
+RUN echo '#!/bin/bash\n\
+cd /output && \\\n\
+/arriba*/run_arriba.sh /references/STAR_index_* /references/*.gtf /references/*.fa /references/blacklist_*.tsv.gz /references/known_fusions_*.tsv.gz /references/protein_domains_*.gff3 ${THREADS-8} /read1.fastq.gz $(ls /read2.fastq.gz 2> /dev/null)' > /usr/local/bin/arriba.sh && \
+    chmod a+x /usr/local/bin/arriba.sh
+
+# draw_fusions.R 래퍼 스크립트
+RUN echo '#!/bin/bash\n\
+Rscript /arriba*/draw_fusions.R --annotation=$(ls /references/*.gtf) --fusions=/fusions.tsv --output=/output/fusions.pdf --proteinDomains=$(ls /references/protein_domains_*.gff3) --alignments=/Aligned.sortedByCoord.out.bam --cytobands=$(ls /references/cytobands_*.tsv)' > /usr/local/bin/draw_fusions.sh && \
+    chmod a+x /usr/local/bin/draw_fusions.sh
+
+# 작업 디렉토리
+WORKDIR /data
+
+# 기본 명령어 (arriba 도움말은 run_arriba.sh 등 스크립트 기반이므로 간단히 확인)
+CMD ["/bin/bash", "-c", "ls -la /arriba* 2>/dev/null || true; echo 'Arriba: use arriba.sh, download_references.sh, draw_fusions.sh'"]

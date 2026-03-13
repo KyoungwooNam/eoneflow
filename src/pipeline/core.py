@@ -21,7 +21,7 @@ logger = logging.getLogger(__name__)
 class NGSPipeline:
     """YAML 설정과 run_dir 기준으로 process/step DAG를 실행하는 파이프라인 러너."""
 
-    def __init__(self, config: dict, run_dir: str):
+    def __init__(self, config: dict, run_dir: str, dry_run: bool = False):
         """
         Initialize pipeline
 
@@ -29,10 +29,12 @@ class NGSPipeline:
             config: Pipeline configuration dictionary (YAML 로드 결과)
             run_dir: Run directory containing input FastQ files (e.g., 99.fastq/)
                      Output files will be created in process-specific subdirectories
+            dry_run: True면 SLURM 제출(sbatch) 없이 스크립트만 생성한다.
         """
         self.config = config
         self.run_dir = Path(run_dir)
         self.run_dir.mkdir(parents=True, exist_ok=True)
+        self.dry_run = dry_run
         # project_root는 현재 파이썬 스크립트 위치 기준으로 계산
         self.project_root = Path(__file__).resolve().parents[2]
 
@@ -47,6 +49,10 @@ class NGSPipeline:
                 step_name = step_cfg.get("name")
                 if step_name:
                     self.step_to_process[step_name] = process_name
+        self.batch_processes = {
+            p["name"] for p in self.config.get("processes", [])
+            if p.get("strategy") == "batch"
+        }
         self._initialize_settings()
 
     def _initialize_settings(self) -> None:
@@ -88,7 +94,6 @@ class NGSPipeline:
         binds = [
             f"{self.run_dir.resolve()}:{self.run_dir.resolve()}",
             f"{self.project_root.resolve()}/service/{self.service_name}/reference:{self.project_root.resolve()}/service/{self.service_name}/reference",
-            f"{self.project_root.resolve()}/service/{self.service_name}/script:{self.project_root.resolve()}/service/{self.service_name}/script",
         ]
         binds.extend(runtime_cfg.get("binds", []))
         # 중복 제거 (순서 유지)
@@ -251,6 +256,19 @@ class NGSPipeline:
     # all_processes.log에 붙일 때 최대 라인 수 (초과 시 앞뒤만 남기고 생략, 반복 출력 방지)
     _STEP_LOG_MAX_LINES = 100
 
+    def _flush_log_handlers_for_file(self, log_path: Path) -> None:
+        """같은 log_path에 쓰는 루트 로거 FileHandler를 flush하여, step 블록이 로그 라인 뒤에 오도록 한다."""
+        try:
+            target = str(log_path.resolve())
+            root = logging.getLogger()
+            for h in root.handlers:
+                if isinstance(h, logging.FileHandler) and getattr(h, "baseFilename", None):
+                    if Path(h.baseFilename).resolve() == Path(target):
+                        h.flush()
+                        break
+        except Exception:
+            pass
+
     def _append_step_logs_to_all_processes_log(
         self,
         script_path: Path,
@@ -271,6 +289,9 @@ class NGSPipeline:
             tail = max_lines - head
             return "\n".join(lines[:head] + [f"... truncated (total {len(lines)} lines) ..."] + lines[-tail:]) + "\n"
 
+        # step 블록 쓰기 전에 같은 파일을 쓰는 로거를 flush → 출력 순서 보장
+        self._flush_log_handlers_for_file(self.log_file)
+
         with self.log_file.open("a") as handle:
             handle.write(f"\n===== [STEP:{step_name}] SLURM OUT =====\n")
             handle.write(_read_truncated(out_path, self._STEP_LOG_MAX_LINES))
@@ -284,7 +305,15 @@ class NGSPipeline:
         sample_name: str,
         step_name: str,
     ) -> subprocess.CompletedProcess:
-        """SLURM 작업 제출 및 완료 대기 후 done 파일을 생성한다."""
+        """SLURM 작업 제출 및 완료 대기 후 done 파일을 생성한다. dry_run이면 제출 없이 스크립트만 두고 반환한다."""
+        if self.dry_run:
+            logger.info("Dry run: script only (no sbatch) — %s", script_path)
+            return subprocess.CompletedProcess(
+                args=["sbatch", str(script_path)],
+                returncode=0,
+                stdout="[dry run] not submitted",
+                stderr="",
+            )
         cmd = ["sbatch", str(script_path)]
         result = subprocess.run(cmd, capture_output=True, text=True)
         match = re.search(r"Submitted batch job (\d+)", result.stdout)
@@ -403,6 +432,7 @@ class NGSPipeline:
             .replace("{threads}", str(threads))
             .replace("{thread}", str(threads))
             .replace("{run_dir}", str(self.run_dir))
+            .replace("{run_id}", str(self.run_dir.name))
             for item in step["command"]
         ]
 
@@ -490,15 +520,42 @@ class NGSPipeline:
                 step_events[step_name].set()
                 return
 
+            # step에 tags가 있으면(값이 none/비어있지 않으면) CSV tag가 해당하는 샘플만 수행
+            step_tags = step.get("tags")
+            if step_tags is not None and step_tags != "none" and step_tags != []:
+                tags_list = step_tags if isinstance(step_tags, list) else [step_tags]
+                sample_tag = self.config.get("_sample_tags", {}).get(sample_name)
+                if sample_tag not in tags_list:
+                    logger.info(
+                        "Skip step %s for sample %s (tag %r not in %s)",
+                        step_name, sample_name, sample_tag, tags_list,
+                    )
+                    step_events[step_name].set()
+                    return
+
             # 의존성 대기 (내부 step은 event, 외부 step은 done 파일)
             for dep in step.get("depends_on", []):
                 dep_process, dep_step = self._resolve_dependency(dep, process_name)
                 if dep_process == process_name and dep_step in step_events:
                     await step_events[dep_step].wait()
                 else:
-                    dep_done = self._done_file_path(dep_process, sample_name, dep_step)
-                    logger.info(f"Waiting for dependency file: {dep_done}")
-                    await asyncio.to_thread(self._wait_for_done_file, dep_done)
+                    if dep_process in self.batch_processes:
+                        # 의존 step이 batch → run_id 기준 done 하나만 대기
+                        dep_sample = self.run_dir.name
+                        dep_done = self._done_file_path(dep_process, dep_sample, dep_step)
+                        logger.info(f"Waiting for dependency file: {dep_done}")
+                        await asyncio.to_thread(self._wait_for_done_file, dep_done)
+                    elif process_name in self.batch_processes:
+                        # 현재 process는 batch, 의존 step은 샘플별 → 모든 샘플 done 대기
+                        samples = self.config.get("_samples") or [self.run_dir.name]
+                        for dep_sample in samples:
+                            dep_done = self._done_file_path(dep_process, dep_sample, dep_step)
+                            logger.info(f"Waiting for dependency file: {dep_done}")
+                            await asyncio.to_thread(self._wait_for_done_file, dep_done)
+                    else:
+                        dep_done = self._done_file_path(dep_process, sample_name, dep_step)
+                        logger.info(f"Waiting for dependency file: {dep_done}")
+                        await asyncio.to_thread(self._wait_for_done_file, dep_done)
 
                 if fail_event.is_set():
                     step_events[step_name].set()

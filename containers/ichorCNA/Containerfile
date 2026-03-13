@@ -1,0 +1,69 @@
+# ichorCNA Containerfile
+#
+# ichorCNA (Estimating tumor fraction in cell-free DNA from ULP-WGS) 이미지를
+# 빌드하기 위한 Containerfile.
+#
+# 빌드 방법:
+#   podman build --build-arg ICHORCNA_VERSION=v0.2.0 \
+#                -f containers/ichorCNA/Containerfile \
+#                -t nkw0228/ichorcna:v0.2.0 .
+#
+# 또는 build.sh 스크립트 사용 (권장):
+#   ./containers/ichorCNA/build.sh --version v0.2.0
+#
+# ichorCNA는 R 패키지이며 GitHub에서 clone 후 R CMD INSTALL로 설치합니다.
+# ICHORCNA_VERSION 빌드 인자로 Git 태그(예: v0.2.0)를 지정할 수 있습니다.
+#
+# @author Bioinformatics Team
+# @date 2026-03-12
+
+FROM ubuntu:22.04
+
+# 빌드 인자: ichorCNA 버전 (기본값: v0.2.0)
+ARG ICHORCNA_VERSION=v0.2.0
+
+# 환경 변수 설정
+ENV DEBIAN_FRONTEND=noninteractive
+ENV TAR_OPTIONS="--no-same-owner"
+
+# R 및 의존성 설치 (R 4.1.x on Ubuntu 22.04)
+RUN apt-get update -y && \
+    apt-get install -y --no-install-recommends \
+        r-base \
+        r-base-dev \
+        git \
+        libcurl4-openssl-dev \
+        libssl-dev \
+        libxml2-dev \
+        libfontconfig1-dev \
+        libharfbuzz-dev \
+        libfribidi-dev \
+        libfreetype6-dev \
+        libpng-dev \
+        libtiff5-dev \
+        libjpeg-dev \
+        && \
+    apt-get clean && \
+    rm -rf /var/lib/apt/lists/*
+
+# Bioconductor/CRAN 패키지 설치 (ichorCNA 의존성: HMMcopy, GenomicRanges, GenomeInfoDb, plyr)
+RUN R -e "install.packages('BiocManager', repos='https://cloud.r-project.org')" && \
+    R -e "BiocManager::install(c('HMMcopy', 'GenomicRanges', 'GenomeInfoDb'), update=FALSE, ask=FALSE)" && \
+    R -e "install.packages('plyr', repos='https://cloud.r-project.org')" && \
+    R -e "install.packages('optparse', repos='https://cloud.r-project.org')"
+
+# ichorCNA 소스 clone 및 R 패키지 설치 (스크립트는 /opt/ichorCNA/scripts에 유지)
+RUN git clone --depth 1 --branch "${ICHORCNA_VERSION}" \
+    https://github.com/broadinstitute/ichorCNA.git /opt/ichorCNA && \
+    R CMD INSTALL /opt/ichorCNA && \
+    chmod +x /opt/ichorCNA/scripts/*.R 2>/dev/null || true
+
+# runIchorCNA 실행 래퍼
+RUN echo '#!/bin/bash\nexec Rscript /opt/ichorCNA/scripts/runIchorCNA.R "$@"' > /usr/local/bin/runIchorCNA && \
+    chmod +x /usr/local/bin/runIchorCNA
+
+ENV PATH="/opt/ichorCNA/scripts:$PATH"
+WORKDIR /data
+
+# 기본 명령어: runIchorCNA 도움말(옵션 목록) 출력
+CMD ["runIchorCNA", "--help"]

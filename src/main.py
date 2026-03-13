@@ -6,6 +6,7 @@ Main pipeline script for processing NGS data using Docker containers
 
 import argparse
 import csv
+import hashlib
 import logging
 import subprocess
 import sys
@@ -28,6 +29,7 @@ logger = logging.getLogger(__name__)
 def load_samples_from_csv(csv_path: Path) -> list[dict]:
     """
     CSV 파일에서 샘플 정보를 로드한다.
+    fastq_r1, fastq_r2 컬럼이 비어 있으면 해당 값은 None이 되며, rsync 시 해당 샘플은 건너뛴다.
 
     CSV 필수 컬럼:
         - sample_id
@@ -39,7 +41,7 @@ def load_samples_from_csv(csv_path: Path) -> list[dict]:
         csv_path: 입력 CSV 파일 경로
 
     Returns:
-        list: 샘플 딕셔너리 목록
+        list: 샘플 딕셔너리 목록. 각 항목은 fastq_r1, fastq_r2에 Path 또는 None 포함.
     """
     if not csv_path.exists():
         raise FileNotFoundError(f"CSV file not found: {csv_path}")
@@ -69,15 +71,16 @@ def load_samples_from_csv(csv_path: Path) -> list[dict]:
             if sample_id in seen_sample_ids:
                 raise ValueError(f"Duplicate sample_id '{sample_id}' at row {row_idx}")
 
-            fastq_r1_path = Path(fastq_r1)
-            fastq_r2_path = Path(fastq_r2)
+            # 비어 있으면 None (rsync에서 건너뜀)
+            fastq_r1_path = Path(fastq_r1).resolve() if fastq_r1 else None
+            fastq_r2_path = Path(fastq_r2).resolve() if fastq_r2 else None
 
             seen_sample_ids.add(sample_id)
             samples.append(
                 {
                     "sample_id": sample_id,
-                    "fastq_r1": fastq_r1_path.resolve(),
-                    "fastq_r2": fastq_r2_path.resolve(),
+                    "fastq_r1": fastq_r1_path,
+                    "fastq_r2": fastq_r2_path,
                     "tag": tag,
                 }
             )
@@ -88,19 +91,17 @@ def load_samples_from_csv(csv_path: Path) -> list[dict]:
     return samples
 
 
-def rsync_fastq_from_csv(run_dir: Path, samples: list[dict]) -> Path:
+def rsync_fastq_from_csv(run_dir: Path, samples: list[dict]) -> None:
     """
     CSV 기준 run 디렉토리를 만들고 global pre 단계로 FASTQ를 rsync 복사한다.
+    fastq_r1/fastq_r2가 비어 있는 샘플은 복사하지 않고 건너뛴다.
 
     출력 경로 규칙:
         run/{csv_stem}/99.fastq/
 
     Args:
-        csv_path: 입력 CSV 파일 경로
-        samples: load_samples_from_csv() 결과
-
-    Returns:
-        Path: 생성된 run 디렉토리 경로
+        run_dir: Run 디렉토리 경로
+        samples: load_samples_from_csv() 결과 (fastq_r1/fastq_r2가 None이면 해당 샘플 건너뜀)
     """
     fastq_dir = run_dir / "99.fastq"
     fastq_dir.mkdir(parents=True, exist_ok=True)
@@ -109,10 +110,11 @@ def rsync_fastq_from_csv(run_dir: Path, samples: list[dict]) -> Path:
         sample_id = sample["sample_id"]
         source_r1 = sample["fastq_r1"]
         source_r2 = sample["fastq_r2"]
-        if source_r1 == "" or source_r2 == "":
+        if source_r1 is None or source_r2 is None:
+            logger.debug("Skipping rsync for sample %s (no fastq paths)", sample_id)
             continue
 
-        if sample["fastq_r1"].suffix == ".gz":
+        if source_r1.suffix == ".gz":
             target_r1 = fastq_dir / f"{sample_id}_1.fastq.gz"
             target_r2 = fastq_dir / f"{sample_id}_2.fastq.gz"
         else:
@@ -125,7 +127,76 @@ def rsync_fastq_from_csv(run_dir: Path, samples: list[dict]) -> Path:
                 check=True,
             )
 
-    return
+
+def compute_fastq_md5sum(run_dir: Path, out_file: Path | None = None) -> Path:
+    """
+    99.fastq/ 디렉터리 내 파일들의 MD5 체크섬을 계산해 저장한다.
+    표준 md5sum 형식으로 쓰므로 나중에 `md5sum -c md5sum.txt`로 검증 가능하다.
+
+    Args:
+        run_dir: Run 디렉토리 경로 (그 아래 99.fastq/ 사용)
+        out_file: 체크섬을 쓸 파일 경로. None이면 run_dir/99.fastq/md5sum.txt
+
+    Returns:
+        Path: 체크섬이 기록된 파일 경로
+    """
+    fastq_dir = run_dir / "99.fastq"
+    if out_file is None:
+        out_file = fastq_dir / "md5sum.txt"
+
+    if not fastq_dir.exists():
+        logger.warning("Fastq dir does not exist, skipping md5sum: %s", fastq_dir)
+        return out_file
+
+    def _file_md5(path: Path, chunk_size: int = 8192) -> str:
+        h = hashlib.md5()
+        with path.open("rb") as f:
+            while chunk := f.read(chunk_size):
+                h.update(chunk)
+        return h.hexdigest()
+
+    lines: list[str] = []
+    for p in sorted(fastq_dir.iterdir()):
+        if not p.is_file() or p.name == "md5sum.txt":
+            continue
+        digest = _file_md5(p)
+        # md5sum -c 호환: 상대 경로(파일명만) 사용
+        lines.append(f"{digest}  {p.name}\n")
+        logger.debug("md5 %s  %s", digest, p.name)
+
+    out_file.write_text("".join(lines), encoding="utf-8")
+    logger.info("Wrote %d checksums to %s", len(lines), out_file)
+    return out_file
+
+
+def verify_fastq_md5sum(run_dir: Path, md5_file: Path | None = None) -> bool:
+    """
+    99.fastq/ 디렉터리의 md5sum 파일로 체크섬 검증을 수행한다.
+
+    Args:
+        run_dir: Run 디렉토리 경로
+        md5_file: md5sum 파일 경로. None이면 run_dir/99.fastq/md5sum.txt
+
+    Returns:
+        bool: 검증 성공 시 True, 실패 시 False
+    """
+    fastq_dir = run_dir / "99.fastq"
+    if md5_file is None:
+        md5_file = fastq_dir / "md5sum.txt"
+    if not md5_file.exists():
+        logger.warning("md5sum file not found: %s", md5_file)
+        return False
+    result = subprocess.run(
+        ["md5sum", "-c", str(md5_file)],
+        cwd=str(fastq_dir),
+        capture_output=True,
+        text=True,
+    )
+    if result.returncode != 0:
+        logger.error("md5sum verification failed: %s", result.stderr or result.stdout)
+        return False
+    logger.info("md5sum verification passed: %s", md5_file)
+    return True
 
 
 def setup_sample_logging(
@@ -177,9 +248,9 @@ def setup_sample_logging(
     base_filename = f"{timestamp}_{sample_name}_all_processes"
     log_file = artifacts_dir / f"{base_filename}.log"
     
-    # 같은 실행(같은 timestamp) 내 process가 바뀌면 이어서 작성, 없으면 새로 생성
-    log_mode = 'a' if log_file.exists() else 'w'
-    file_handler = logging.FileHandler(log_file, mode=log_mode)
+    # 같은 실행(같은 timestamp) 내 process가 바뀌면 이어서 작성.
+    # 항상 append 사용하여, 병렬 워커가 동시에 같은 파일을 열어도 overwrite 방지.
+    file_handler = logging.FileHandler(log_file, mode="a")
     file_handler.setLevel(logging.DEBUG)
     file_formatter = logging.Formatter(
         '%(asctime)s - %(levelname)s - %(message)s'
@@ -210,6 +281,7 @@ def run_pipeline_process_for_sample(
     timestamp: str,
     sample_name: str,
     process: str,
+    dry_run: bool = False,
 ) -> tuple[str, bool, str | None]:
     """
     단일 샘플에 대해 특정 process를 실행 (병렬 처리용 wrapper 함수)
@@ -221,6 +293,7 @@ def run_pipeline_process_for_sample(
         timestamp: 로그 파일명 타임스탬프
         sample_name: 샘플 ID
         process: 실행할 process 이름
+        dry_run: True면 스크립트만 생성하고 sbatch 제출하지 않음
 
     Returns:
         tuple: (sample_name, success: bool, error_message: str)
@@ -230,7 +303,7 @@ def run_pipeline_process_for_sample(
         setup_sample_logging(sample_name, Path(run_dir), process, console_output=False, timestamp=timestamp)
         logger = logging.getLogger(__name__)
         
-        pipeline = NGSPipeline(config, run_dir)
+        pipeline = NGSPipeline(config, run_dir, dry_run=dry_run)
         pipeline.run_pipeline(
             sample_name=sample_name,
             process=process,
@@ -271,6 +344,11 @@ def main():
         '--force',
         action='store_true',
         help='Force re-run steps even if output files already exist'
+    )
+    parser.add_argument(
+        '--dry-run',
+        action='store_true',
+        help='Generate SLURM scripts only; do not submit jobs (sbatch)'
     )
     args = parser.parse_args()
 
@@ -337,6 +415,11 @@ def main():
     run_id = csv_path.stem    
     run_dir_path = project_path / "service" / service_name / "run" / run_id
     sample_names = [sample["sample_id"] for sample in sample_rows]
+    # CSV tag → 샘플 필터링용 (process/step tags에서 사용)
+    sample_id_to_tag = {s["sample_id"]: s["tag"] for s in sample_rows}
+    config["_sample_tags"] = sample_id_to_tag
+    # 배치 process가 샘플별 step 의존 시 모든 샘플 done 대기용
+    config["_samples"] = sample_names
     
     # 스크립트 실행 정보 헤더 출력 (검증 통과 후)
     start_time = datetime.now()
@@ -349,9 +432,13 @@ def main():
     logger.info("Parameters:")
     logger.info(f"  Config file: {args.config}")
     logger.info(f"  Input CSV: {args.input_csv}")
-    logger.info(f"  Service name: {service_name}")
+    logger.info(f"  Service name: {service_name}:{config['version']['version']} ({config['version']['release_date']})")
+    logger.info(f"  Description: {config['version']['description']}")
+    logger.info(f"  Creator: {config['version']['creator']}")
     logger.info("Configuration:")
     logger.info(f"  Processes to run: {selected_processes}")    
+    if args.dry_run:
+        logger.info("  *** DRY RUN: SLURM scripts will be generated only (no sbatch) ***")
     for idx, sample_name in enumerate(sample_names):
         logger.info(f"  Sample ({idx+1}/{len(sample_names)}): {sample_name} ")
         logger.info(f"    Log file: {run_dir_path}/90.artifacts/{sample_name}/{execution_timestamp}_{sample_name}_all_processes.log")
@@ -359,7 +446,17 @@ def main():
     logger.info("FASTQ files copied from CSV")
     rsync_fastq_from_csv(run_dir_path, sample_rows)
     logger.info("================================================")
-    
+
+    # run 폴더 아래에 config 기준 workflow_dag.png 자동 생성
+    try:
+        from pipeline.dag_plot import build_dag, plot_dag
+        run_dir_path.mkdir(parents=True, exist_ok=True)
+        dag_path = run_dir_path / "workflow_dag.png"
+        G = build_dag(config)
+        plot_dag(G, dag_path)
+    except Exception as e:
+        logger.warning("Could not generate workflow DAG: %s", e)
+
     failed_samples = []
 
     # 각 process를 순차적으로 실행
@@ -374,13 +471,24 @@ def main():
         else:
             tasks_for_this_process = sample_names
 
+        # process에 tags가 있으면(값이 none/비어있지 않으면) 해당 tag 샘플만 수행
+        process_tags = process_cfg[0].get("tags")
+        if strategy != "batch" and process_tags is not None and process_tags != "none" and process_tags != []:
+            tags_set = set(process_tags) if isinstance(process_tags, list) else {process_tags}
+            tasks_for_this_process = [
+                s for s in tasks_for_this_process
+                if sample_id_to_tag.get(s) in tags_set
+            ]
+            logger.info(f"  Process tags filter: %s → %d sample(s)", list(tags_set), len(tasks_for_this_process))
+
         run_func = partial(
             run_pipeline_process_for_sample,
             config=config,
             run_dir=str(run_dir_path),
             force=args.force,
             timestamp=execution_timestamp,
-            process=process_name
+            process=process_name,
+            dry_run=args.dry_run,
         )
 
         step_success_count = 0
