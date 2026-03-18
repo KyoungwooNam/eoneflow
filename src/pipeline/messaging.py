@@ -42,6 +42,9 @@ def _get_producer_and_topic(config: dict) -> tuple[Any, str] | None:
         logger.debug("kafka_topic or kafka_server not set in settings, skip messaging.")
         return None
     try:
+        # kafka-python 연결/브로커 INFO 로그 억제
+        for _name in ("kafka", "kafka.conn", "kafka.cluster", "kafka.coordinator"):
+            logging.getLogger(_name).setLevel(logging.WARNING)
         producer = KafkaProducer(
             bootstrap_servers=server,
             value_serializer=lambda v: v.encode("utf-8"),
@@ -175,6 +178,52 @@ def send_analysis_completed(
                 "failed_samples": [s for s, _ in failed_list],
             },
             "severity": severity,
+        }
+        if duration_sec is not None:
+            payload["metadata"]["duration_sec"] = round(duration_sec, 1)
+        _send_message(producer, topic, payload)
+    finally:
+        try:
+            producer.close()
+        except Exception:
+            pass
+
+
+def send_analysis_cancelled(
+    config: dict,
+    run_id: str,
+    *,
+    duration_sec: float | None = None,
+) -> None:
+    """
+    사용자 취소(Ctrl+C) 시 Kafka로 취소 메시지 전송.
+
+    Args:
+        config: 파이프라인 설정
+        run_id: Run ID
+        duration_sec: 취소 시점까지 경과 시간(초)
+    """
+    out = _get_producer_and_topic(config)
+    if out is None:
+        return
+    producer, topic = out
+    try:
+        service = (config.get("version") or {}).get("name", "pipeline")
+        service_label = (service or "pipeline").upper()
+        now = datetime.now(_KST).strftime("%Y-%m-%d %H:%M:%S")
+        msg = (
+            f"⚠️ {service_label} 분석 사용자 취소\n"
+            f"런 아이디: {run_id}\n"
+            f"취소 시간: {now}"
+        )
+        if duration_sec is not None:
+            msg += f"\n경과 시간: {round(duration_sec, 1)}초"
+        payload = {
+            "event_type": "analysis_cancelled",
+            "source": service,
+            "message": msg,
+            "metadata": {"run_id": run_id},
+            "severity": "warning",
         }
         if duration_sec is not None:
             payload["metadata"]["duration_sec"] = round(duration_sec, 1)

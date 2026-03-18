@@ -12,10 +12,9 @@ ART-DECO 설정 파일 생성 스크립트 (gnomAD 기반, BED 사용)
 """
 
 import argparse
+import os
 import subprocess
 import sys
-import os
-import yaml
 from pathlib import Path
 
 
@@ -396,26 +395,6 @@ def write_bed_from_callable_tsv(tsv_file: Path, bed_file: Path) -> bool:
         return False
 
 
-def load_config(config_path: Path) -> dict:
-    """
-    config.yaml 파일을 로드합니다.
-    
-    Args:
-        config_path: config.yaml 파일 경로
-    
-    Returns:
-        dict: 설정 딕셔너리
-    """
-    if not config_path.exists():
-        print(f"❌ 오류: 설정 파일을 찾을 수 없습니다: {config_path}")
-        sys.exit(1)
-    
-    with open(config_path, 'r', encoding='utf-8') as f:
-        config = yaml.safe_load(f)
-    
-    return config
-
-
 def main():
     """
     메인 함수: ART-DECO 설정 파일 생성
@@ -425,43 +404,29 @@ def main():
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""
 사용 예시:
-    # config.yaml에서 경로 읽어오기:
-    python art_deco_make_callable_region.py --config src/config.yaml
-    
-    # 직접 파일 경로 지정:
     python art_deco_make_callable_region.py \\
         --vcf /path/to/gnomad.exomes.r2.1.1.sites.vcf.bgz \\
-        --bed reference/edsf/edsf_1000189215_20mm_primary_targets_nochr.bed \\
-        --output reference/art-deco/art_deco_callable_region.tsv
+        --bed /path/to/targets.bed \\
+        --output /path/to/art_deco_callable_region.tsv
         """
     )
-    
-    parser.add_argument(
-        '--config',
-        type=str,
-        default='src/config.yaml',
-        help='설정 파일 경로 (기본값: src/config.yaml)'
-    )
-    
     parser.add_argument(
         '--vcf',
         type=str,
-        default=None,
-        help='gnomAD VCF.bgz 파일 경로 또는 URL (지정하지 않으면 config.yaml에서 읽어옴)'
+        required=True,
+        help='gnomAD VCF.bgz 파일 경로 또는 URL'
     )
-    
     parser.add_argument(
         '--bed',
         type=str,
-        default=None,
-        help='BED 파일 경로 (지정하지 않으면 config.yaml에서 읽어옴)'
+        required=True,
+        help='BED 파일 경로'
     )
-    
     parser.add_argument(
         '--output',
         type=str,
-        default=None,
-        help='출력 TSV 파일 경로 (지정하지 않으면 config.yaml에서 읽어옴)'
+        required=True,
+        help='출력 TSV 파일 경로'
     )
     
     parser.add_argument(
@@ -479,55 +444,15 @@ def main():
     )
     
     args = parser.parse_args()
-    
+
     # Docker 확인
     if not check_docker():
         return 1
-    
-    # 설정 파일 로드
-    config_path = Path(args.config)
-    if not config_path.is_absolute():
-        project_root = Path(__file__).parent.parent
-        config_path = project_root / config_path
-    
-    config = load_config(config_path)
-    project_root = config_path.parent.parent
-    
-    # VCF 파일 경로 결정
-    if args.vcf:
-        vcf_file = args.vcf
-    else:
-        # config.yaml에서 읽어오기 (gnomad_exomes_vcf_file 사용, 없으면 gnomad_vcf_file 사용)
-        reference_dir = project_root / config['reference']['base_dir']
-        if 'gnomad_exomes_vcf_file' in config['reference']:
-            vcf_filename = config['reference']['gnomad_exomes_vcf_file']
-        else:
-            vcf_filename = config['reference']['gnomad_vcf_file']
-        vcf_file = str(reference_dir / vcf_filename)
-    
-    # BED 파일 경로 결정
-    if args.bed:
-        bed_file = Path(args.bed)
-        if not bed_file.is_absolute():
-            bed_file = project_root / bed_file
-    else:
-        # config.yaml에서 읽어오기
-        reference_dir = project_root / config['reference']['base_dir']
-        bed_filename = config['reference']['mane_exon_bed_file']
-        bed_file = reference_dir / bed_filename
-    
-    # 출력 TSV 파일 경로 결정
-    if args.output:
-        output_file = Path(args.output)
-        if not output_file.is_absolute():
-            output_file = project_root / output_file
-    else:
-        # config.yaml에서 읽어오기
-        reference_dir = project_root / config['reference']['base_dir']
-        tsv_filename = config['reference']['art_deco_callable_region_tsv_file']
-        output_file = reference_dir / tsv_filename
-    
-    output_file = output_file.resolve()
+
+    # 인자로 받은 경로 해석 (상대 경로는 현재 작업 디렉터리 기준)
+    vcf_file = args.vcf
+    bed_file = Path(args.bed).resolve()
+    output_file = Path(args.output).resolve()
     output_file.parent.mkdir(parents=True, exist_ok=True)
     
     # 임시 디렉토리 설정

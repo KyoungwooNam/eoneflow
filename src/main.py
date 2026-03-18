@@ -436,7 +436,7 @@ def main():
     logger.info(f"  Description: {config['version']['description']}")
     logger.info(f"  Creator: {config['version']['creator']}")
     logger.info("Configuration:")
-    logger.info(f"  Processes to run: {selected_processes}")    
+    logger.info(f"  Processes to run: {selected_processes}")
     if args.dry_run:
         logger.info("  *** DRY RUN: SLURM scripts will be generated only (no sbatch) ***")
     for idx, sample_name in enumerate(sample_names):
@@ -447,126 +447,141 @@ def main():
     rsync_fastq_from_csv(run_dir_path, sample_rows)
     logger.info("================================================")
 
-    # Kafka 메시징: 분석 시작 (settings에 kafka_topic, kafka_server 있으면 전송)
     try:
-        from pipeline.messaging import send_analysis_started
-        send_analysis_started(config, run_id, selected_processes, len(sample_names))
-    except Exception as e:
-        logger.debug("Kafka analysis_started skip: %s", e)
+        # Kafka 메시징: 분석 시작 (settings에 kafka_topic, kafka_server 있으면 전송)
+        try:
+            from pipeline.messaging import send_analysis_started
+            send_analysis_started(config, run_id, selected_processes, len(sample_names))
+        except Exception as e:
+            logger.debug("Kafka analysis_started skip: %s", e)
 
-    # run 폴더 아래에 config 기준 workflow_dag.png 자동 생성
-    try:
-        from pipeline.dag_plot import build_dag, plot_dag
-        run_dir_path.mkdir(parents=True, exist_ok=True)
-        dag_path = run_dir_path / "workflow_dag.png"
-        G = build_dag(config)
-        plot_dag(G, dag_path)
-    except Exception as e:
-        logger.warning("Could not generate workflow DAG: %s", e)
+        # run 폴더 아래에 config 기준 workflow_dag.png 자동 생성
+        try:
+            from pipeline.dag_plot import build_dag, plot_dag
+            run_dir_path.mkdir(parents=True, exist_ok=True)
+            dag_path = run_dir_path / "workflow_dag.png"
+            G = build_dag(config)
+            plot_dag(G, dag_path)
+        except Exception as e:
+            logger.warning("Could not generate workflow DAG: %s", e)
 
-    failed_samples = []
+        failed_samples = []
 
-    # 각 process를 순차적으로 실행
-    for process_name in selected_processes:
-        process_cfg = [x for x in config["processes"] if x["name"] == process_name]
-        strategy = process_cfg[0].get("strategy", None)
-        logger.info(f"START process: {process_name} strategy: {strategy}")
+        # 각 process를 순차적으로 실행
+        for process_name in selected_processes:
+            process_cfg = [x for x in config["processes"] if x["name"] == process_name]
+            strategy = process_cfg[0].get("strategy", None)
+            logger.info(f"START process: {process_name} strategy: {strategy}")
 
-        # batch면 run_id 1건, per_sample/None이면 CSV 샘플 목록 사용 (sample_names는 덮어쓰지 않음)
-        if strategy == "batch":
-            tasks_for_this_process = [run_id]
-        else:
-            tasks_for_this_process = sample_names
+            # batch면 run_id 1건, per_sample/None이면 CSV 샘플 목록 사용 (sample_names는 덮어쓰지 않음)
+            if strategy == "batch":
+                tasks_for_this_process = [run_id]
+            else:
+                tasks_for_this_process = sample_names
 
-        # process에 tags가 있으면(값이 none/비어있지 않으면) 해당 tag 샘플만 수행
-        process_tags = process_cfg[0].get("tags")
-        if strategy != "batch" and process_tags is not None and process_tags != "none" and process_tags != []:
-            tags_set = set(process_tags) if isinstance(process_tags, list) else {process_tags}
-            tasks_for_this_process = [
-                s for s in tasks_for_this_process
-                if sample_id_to_tag.get(s) in tags_set
-            ]
-            logger.info(f"  Process tags filter: %s → %d sample(s)", list(tags_set), len(tasks_for_this_process))
+            # process에 tags가 있으면(값이 none/비어있지 않으면) 해당 tag 샘플만 수행
+            process_tags = process_cfg[0].get("tags")
+            if strategy != "batch" and process_tags is not None and process_tags != "none" and process_tags != []:
+                tags_set = set(process_tags) if isinstance(process_tags, list) else {process_tags}
+                tasks_for_this_process = [
+                    s for s in tasks_for_this_process
+                    if sample_id_to_tag.get(s) in tags_set
+                ]
+                logger.info(f"  Process tags filter: %s → %d sample(s)", list(tags_set), len(tasks_for_this_process))
 
-        run_func = partial(
-            run_pipeline_process_for_sample,
-            config=config,
-            run_dir=str(run_dir_path),
-            force=args.force,
-            timestamp=execution_timestamp,
-            process=process_name,
-            dry_run=args.dry_run,
-        )
+            run_func = partial(
+                run_pipeline_process_for_sample,
+                config=config,
+                run_dir=str(run_dir_path),
+                force=args.force,
+                timestamp=execution_timestamp,
+                process=process_name,
+                dry_run=args.dry_run,
+            )
 
-        step_success_count = 0
-        step_failed_samples = []
+            step_success_count = 0
+            step_failed_samples = []
 
-        with ProcessPoolExecutor() as executor:
-            future_to_sample = {
-                executor.submit(run_func, sample_name=sample_name): sample_name
-                for sample_name in tasks_for_this_process
-            }
+            with ProcessPoolExecutor() as executor:
+                future_to_sample = {
+                    executor.submit(run_func, sample_name=sample_name): sample_name
+                    for sample_name in tasks_for_this_process
+                }
 
-            try:
-                for future in as_completed(future_to_sample):
-                    result = future.result()
-                    sample_name, success, error_message = result
-                    if success:
-                        step_success_count += 1
-                    else:
-                        step_failed_samples.append((sample_name, error_message))
-            except KeyboardInterrupt:
-                logger.warning(
-                    "사용자 인터럽트(Ctrl+C) 감지: 현재 process의 남은 작업을 취소합니다."
-                )
-                executor.shutdown(wait=False, cancel_futures=True)
-                raise
+                try:
+                    for future in as_completed(future_to_sample):
+                        result = future.result()
+                        sample_name, success, error_message = result
+                        if success:
+                            step_success_count += 1
+                        else:
+                            step_failed_samples.append((sample_name, error_message))
+                except KeyboardInterrupt:
+                    logger.warning(
+                        "사용자 인터럽트(Ctrl+C) 감지: 현재 process의 남은 작업을 취소합니다."
+                    )
+                    executor.shutdown(wait=False, cancel_futures=True)
+                    raise
 
-        logger.info(
-            f"END process: {process_name} | "
-            f"success={step_success_count}/{len(tasks_for_this_process)} "
-            f"failed={len(step_failed_samples)}"
-        )
+            logger.info(
+                f"END process: {process_name} | "
+                f"success={step_success_count}/{len(tasks_for_this_process)} "
+                f"failed={len(step_failed_samples)}"
+            )
 
-        if step_failed_samples:
-            failed_samples.extend(step_failed_samples)
-            process_status = 'Failed'
-            break
-        else:
-            process_status = 'Completed'
+            if step_failed_samples:
+                failed_samples.extend(step_failed_samples)
+                process_status = 'Failed'
+                break
+            else:
+                process_status = 'Completed'
 
-    success_count = len(sample_names) - len(failed_samples)
-    end_time = datetime.now()
-    duration = end_time - start_time
+        success_count = len(sample_names) - len(failed_samples)
+        end_time = datetime.now()
+        duration = end_time - start_time
 
-    # Kafka 메시징: 분석 종료 (정상 또는 에러)
-    try:
-        from pipeline.messaging import send_analysis_completed
-        send_analysis_completed(
-            config,
-            run_id,
-            success=(len(failed_samples) == 0),
-            success_count=success_count,
-            total_count=len(sample_names),
-            failed_samples=failed_samples,
-            duration_sec=duration.total_seconds(),
-        )
-    except Exception as e:
-        logger.debug("Kafka analysis_completed skip: %s", e)
+        # Kafka 메시징: 분석 종료 (정상 또는 에러)
+        try:
+            from pipeline.messaging import send_analysis_completed
+            send_analysis_completed(
+                config,
+                run_id,
+                success=(len(failed_samples) == 0),
+                success_count=success_count,
+                total_count=len(sample_names),
+                failed_samples=failed_samples,
+                duration_sec=duration.total_seconds(),
+            )
+        except Exception as e:
+            logger.debug("Kafka analysis_completed skip: %s", e)
 
-    logger.info("")
-    logger.info("=" * 80)
-    logger.info(f"Batch processing Ended: {process_status}")
-    logger.info(f"  Total samples: {len(sample_names)} | Success: {success_count} | Failed: {len(failed_samples)}")
+        logger.info("")
+        logger.info("=" * 80)
+        logger.info(f"Batch processing Ended: {process_status}")
+        logger.info(f"  Total samples: {len(sample_names)} | Success: {success_count} | Failed: {len(failed_samples)}")
 
-    if failed_samples:
-        logger.error("Failed samples:")
-        for sample_name, error_msg in failed_samples:
-            logger.error(f"  - {sample_name}: {error_msg}")
-    logger.info("")
-    logger.info(f"Execution completed: {end_time.strftime('%Y-%m-%d %H:%M:%S')}")
-    logger.info(f"Total execution time: {duration}")
-    logger.info("=" * 80)
+        if failed_samples:
+            logger.error("Failed samples:")
+            for sample_name, error_msg in failed_samples:
+                logger.error(f"  - {sample_name}: {error_msg}")
+        logger.info("")
+        logger.info(f"Execution completed: {end_time.strftime('%Y-%m-%d %H:%M:%S')}")
+        logger.info(f"Total execution time: {duration}")
+        logger.info("=" * 80)
+
+    except KeyboardInterrupt:
+        end_time = datetime.now()
+        duration = end_time - start_time
+        try:
+            from pipeline.messaging import send_analysis_cancelled
+            send_analysis_cancelled(config, run_id, duration_sec=duration.total_seconds())
+        except Exception as e:
+            logger.debug("Kafka analysis_cancelled skip: %s", e)
+        logger.warning(f"Execution completed: {end_time.strftime('%Y-%m-%d %H:%M:%S')}")
+        logger.warning("사용자 인터럽트(Ctrl+C)로 파이프라인을 중단합니다.")
+        logger.warning("=" * 80)
+        logging.shutdown()
+        sys.exit(130)
 
 
 if __name__ == '__main__':

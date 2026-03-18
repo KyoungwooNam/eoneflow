@@ -254,7 +254,7 @@ class NGSPipeline:
             time.sleep(check_interval)
 
     # all_processes.log에 붙일 때 최대 라인 수 (초과 시 앞뒤만 남기고 생략, 반복 출력 방지)
-    _STEP_LOG_MAX_LINES = 100
+    _STEP_LOG_MAX_LINES = 10000
 
     def _flush_log_handlers_for_file(self, log_path: Path) -> None:
         """같은 log_path에 쓰는 루트 로거 FileHandler를 flush하여, step 블록이 로그 라인 뒤에 오도록 한다."""

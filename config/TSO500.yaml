@@ -20,7 +20,7 @@ settings:
   nodelist: cal01 #cal01, cal02, dragen01, main01
   scheduler: slurm #slurm, bsub, qsub
   container: apptainer #apptainer, singularity, docker, podman, k8s
-  kafka_topic: error-topic #tso500_analysis
+  kafka_topic: kwnam #tso500_analysis
   kafka_server: 192.10.20.192:9092
 
 # 컨테이너 이미지 한 번만 정의. process에서는 image: 키이름 만 지정
@@ -68,6 +68,7 @@ processes:
             /usr/local/bin/DRAGEN_TSO500-2.6.1.sh --runFolder /Storage02/Sequencing/Novaseq6000Dx_ADX00161/{run_id} --analysisFolder {run_dir}/01_tso500
         
   - name: 02_annotation
+    strategy: per_sample
     steps:
       - name: 02a_nirvana_dna
         image: none
@@ -84,8 +85,8 @@ processes:
             --ref /staging/illumina/nirvana_251125/References/Homo_sapiens.GRCh37.Nirvana.dat
             --sd /staging/illumina/nirvana_251125/SupplementaryAnnotation/GRCh37/
             --versions-config /staging/illumina/nirvana_251125/GRCh37_annotation_config.json
-            --in 01_tso500/Logs_Intermediates/DnaDragenCaller/{sample_id}/{sample_id}.hard-filtered.vcf.gz
-            --out 02_annotation/{sample_id}/{sample_id}_hard-filtered
+            --in /Storage01/Analysis/eoneflow/service/tso500/run/{run_id}/01_tso500/Logs_Intermediates/DnaDragenCaller/{sample_id}/{sample_id}.hard-filtered.vcf.gz
+            --out /Storage01/Analysis/eoneflow/service/tso500/run/{run_id}/02_annotation/{sample_id}/{sample_id}_hard-filtered
 
       - name: 02b_nirvana_rna
         image: none
@@ -102,15 +103,15 @@ processes:
             --ref /staging/illumina/nirvana_251125/References/Homo_sapiens.GRCh37.Nirvana.dat
             --sd /staging/illumina/nirvana_251125/SupplementaryAnnotation/GRCh37/
             --versions-config /staging/illumina/nirvana_251125/GRCh37_annotation_config.json
-            --in 01_tso500/Logs_Intermediates/RnaDragenCaller/{sample_id}/{sample_id}.fusion_candidates.vcf.gz
-            --out 02_annotation/{sample_id}/{sample_id}_fusion_candidates &&
+            --in /Storage01/Analysis/eoneflow/service/tso500/run/{run_id}/01_tso500/Logs_Intermediates/RnaDragenCaller/{sample_id}/{sample_id}.fusion_candidates.vcf.gz
+            --out /Storage01/Analysis/eoneflow/service/tso500/run/{run_id}/02_annotation/{sample_id}/{sample_id}_fusion_candidates &&
             /opt/dragen/4.4.6/share/nirvana/Nirvana
             --cache /staging/illumina/nirvana_251125/Cache/
             --ref /staging/illumina/nirvana_251125/References/Homo_sapiens.GRCh37.Nirvana.dat
             --sd /staging/illumina/nirvana_251125/SupplementaryAnnotation/GRCh37/
             --versions-config /staging/illumina/nirvana_251125/GRCh37_annotation_config.json
-            --in 01_tso500/Logs_Intermediates/RnaSpliceVariantCalling/{sample_id}/{sample_id}_SpliceVariants.vcf
-            --out 02_annotation/{sample_id}/{sample_id}_splice_variants
+            --in /Storage01/Analysis/eoneflow/service/tso500/run/{run_id}/01_tso500/Logs_Intermediates/RnaSpliceVariantCalling/{sample_id}/{sample_id}_SpliceVariants.vcf
+            --out /Storage01/Analysis/eoneflow/service/tso500/run/{run_id}/02_annotation/{sample_id}/{sample_id}_splice_variants
 
       # SpliceAI: 1) 분리 2) 실행 3) 합치기
       - name: 02c_spliceai_split
@@ -214,6 +215,8 @@ processes:
             --id {sample_id}
             --WIG 02_annotation/{sample_id}/{sample_id}.wig
             --maxCN 5
+            --chrs "c(1:22, \"X\")" 
+            --chrTrain "c(1:22)"
             --gcWig /Storage01/Analysis/eoneflow/service/tso500/reference/tmp/gc_hg19_500kb.wig
             --mapWig /Storage01/Analysis/eoneflow/service/tso500/reference/tmp/map_hg19_500kb.wig
             --centromere /Storage01/Analysis/eoneflow/service/tso500/reference/tmp/GRCh37.p13_centromere_UCSC-gapTable.txt
@@ -264,9 +267,10 @@ processes:
             -i 03_artdeco/CoveragePath.txt
             -o artdeco
 
-  - name: 04_final_sample_report
+  - name: 04_final_sample_result
+    strategy: per_sample
     steps:
-      - name: 04a_final_sample_report
+      - name: 04a_final_sample_result
         image: python
         depends_on: [02a_nirvana_dna, 02e_spliceai_merge, 02i_ichorCNA, 03a_artdeco]
         tags: [DNA]
@@ -282,7 +286,7 @@ processes:
     steps:
       - name: 05a_final_batch_result
         image: python
-        depends_on: [04a_final_sample_report]
+        depends_on: []
         command:
           - sh
           - -c

@@ -6,21 +6,25 @@
 # 병렬 후 merge: depends_on: [프로세스명,...] 지정 시 해당들이 모두 완료된 뒤 실행.
 # 이전 프로세스 출력: {그룹명_output}/파일 (스텝별 폴더 없이 그룹 폴더 하나에만)
 
+## 버전 변경 사항
+## 26.3.2 (2026-03-18) by kwnam
+# 패널 버전을 v2로 변경, rsync 추가
+
 version:
   name: myeloid 
-  description: "myeloid NGS pipeline"
-  version: "26.3.1"
-  release_date: 2026-03-04
+  description: "myeloidv2 NGS pipeline"
+  version: "26.3.2"
+  release_date: 2026-03-18
   creator: "kwnam"
 
 settings:
-  threads: 16
+  threads: 15
   memory: 32G
   partition: cal #cal, dragen, main
-  nodelist: cal02 #cal01, cal02, dragen01, main01
+  nodelist: cal01 #cal01, cal02, dragen01, main01
   scheduler: slurm #slurm, bsub, qsub
   container: apptainer #apptainer, singularity, docker, podman, k8s
-  kafka_topic: error-topic #hematology_analysis
+  kafka_topic: kwnam #hematology_analysis
   kafka_server: 192.10.20.192:9092
 
 # 컨테이너 이미지 한 번만 정의. process에서는 image: 키이름 만 지정
@@ -355,8 +359,8 @@ processes:
             --INPUT 02_umi_consensus/{sample_id}/{sample_id}_umi_deduped_clipov_sorted.bam 
             --OUTPUT 03_qc/{sample_id}/{sample_id}_umi_deduped_clipov_sorted_hs_metrics.txt 
             --REFERENCE_SEQUENCE /Storage01/Analysis/eoneflow/service/myeloid/reference/giab/hs37d5.fa 
-            --TARGET_INTERVALS /Storage01/Analysis/eoneflow/service/myeloid/reference/panel/edsf_1000189215_20mm_primary_targets_nochr.interval_list 
-            --BAIT_INTERVALS /Storage01/Analysis/eoneflow/service/myeloid/reference/panel/edsf_1000189215_20mm_primary_targets_nochr.interval_list 
+            --TARGET_INTERVALS /Storage01/Analysis/eoneflow/service/myeloid/reference/panel/myeloid_v2_nochr.interval_list 
+            --BAIT_INTERVALS /Storage01/Analysis/eoneflow/service/myeloid/reference/panel/myeloid_v2_nochr.interval_list 
             --VALIDATION_STRINGENCY LENIENT
             --MAX_RECORDS_IN_RAM 5000000
 
@@ -369,9 +373,9 @@ processes:
           - -c
           - >-
             samtools stats 
-            -t /Storage01/Analysis/eoneflow/service/myeloid/reference/panel/edsf_1000189215_20mm_primary_targets_nochr.bed
+            -t /Storage01/Analysis/eoneflow/service/myeloid/reference/panel/myeloid_v2_nochr.bed
             --threads {threads}
-            01_preprocess/{sample_id}/{samples _id}_umi_aligned.bam 
+            01_preprocess/{sample_id}/{sample_id}_umi_aligned.bam 
             > 03_qc/{sample_id}/{sample_id}_umi_aligned_stats.txt && 
             samtools flagstat 
             --threads {threads}
@@ -395,7 +399,7 @@ processes:
             -o min,mean,max > 03_qc/{sample_id}/{sample_id}_mane_exon_coverage.txt && 
             bedtools coverage 
             -d 
-            -a /Storage01/Analysis/eoneflow/service/myeloid/reference/panel/edsf_1000189215_20mm_primary_targets_nochr.bed 
+            -a /Storage01/Analysis/eoneflow/service/myeloid/reference/panel/myeloid_v2_nochr.bed 
             -b 02_umi_consensus/{sample_id}/{sample_id}_umi_deduped_clipov_sorted.bam |
             bedtools groupby 
             -g 1,2,3,4 
@@ -442,7 +446,7 @@ processes:
           - >-
             gatk DepthOfCoverage 
             -R /Storage01/Analysis/eoneflow/service/myeloid/reference/giab/hs37d5.fa 
-            -L /Storage01/Analysis/eoneflow/service/myeloid/reference/panel/edsf_1000189215_20mm_primary_targets_nochr.interval_list 
+            -L /Storage01/Analysis/eoneflow/service/myeloid/reference/panel/myeloid_v2_nochr.interval_list 
             -I 02_umi_consensus/{sample_id}/{sample_id}_umi_deduped_clipov_sorted.bam 
             -O 03_qc/{sample_id}/{sample_id}_depthofcoverage.sample_summary 
             --print-base-counts true && 
@@ -459,7 +463,7 @@ processes:
             samtools depth 
             --threads {threads}
             -a 
-            -b /Storage01/Analysis/eoneflow/service/myeloid/reference/panel/edsf_1000189215_20mm_primary_targets_nochr.bed
+            -b /Storage01/Analysis/eoneflow/service/myeloid/reference/panel/myeloid_v2_nochr.bed
             -o 03_qc/{sample_id}/{sample_id}_target_panel_depth.txt 
             02_umi_consensus/{sample_id}/{sample_id}_umi_deduped_clipov_sorted.bam
       
@@ -491,7 +495,7 @@ processes:
             readlink -f 03_qc/*/*.cov | awk -F'/' '{print $(NF-1), $0}' > 04_artdeco/CoveragePath.txt &&
             ART-DeCo.pl 
             -c 50
-            -a /Storage01/Analysis/eoneflow/service/myeloid/reference/artdeco/target_genes_mane_callable_region.tsv
+            -a /Storage01/Analysis/eoneflow/service/myeloid/reference/artdeco/myeloid_v2_artdeco_callable_region.tsv
             -d 04_artdeco
             -i 04_artdeco/CoveragePath.txt
             -o artdeco
@@ -510,7 +514,7 @@ processes:
             -R /Storage01/Analysis/eoneflow/service/myeloid/reference/giab/hs37d5.fa 
             -I 02_umi_consensus/{sample_id}/{sample_id}_umi_deduped_clipov_sorted.bam 
             -O 05_variantcalling/{sample_id}/{sample_id}_mutect2.vcf 
-            --intervals /Storage01/Analysis/eoneflow/service/myeloid/reference/panel/target_genes_mane_myeloid.bed 
+            --intervals /Storage01/Analysis/eoneflow/service/myeloid/reference/panel/myeloid_v2_nochr.bed 
             -ip 1000 
             --germline-resource /Storage01/Analysis/eoneflow/service/myeloid/reference/gatk-best-practices/af-only-gnomad.raw.sites.vcf 
             --f1r2-tar-gz 05_variantcalling/{sample_id}/{sample_id}_f1r2.tar.gz 
@@ -563,7 +567,7 @@ processes:
           - >-
             samtools mpileup 
             --fasta-ref /Storage01/Analysis/eoneflow/service/myeloid/reference/giab/hs37d5.fa 
-            --positions /Storage01/Analysis/eoneflow/service/myeloid/reference/panel/target_genes_mane_myeloid.bed 
+            --positions /Storage01/Analysis/eoneflow/service/myeloid/reference/panel/myeloid_v2_nochr.bed 
             --max-depth 100000 
             --no-BAQ 
             --min-BQ 20 
@@ -581,7 +585,7 @@ processes:
             05_variantcalling/{sample_id}/{sample_id}_varscan2.mpileup 
             --min-coverage 10 
             --min-reads2 3 
-            --min-var-freq 0.005 
+            --min-var-freq 0.0001 
             --p-value 0.1 
             --strand-filter 0 
             --output-vcf 1 > 05_variantcalling/{sample_id}/{sample_id}_varscan2_snps.vcf && 
@@ -589,7 +593,7 @@ processes:
             05_variantcalling/{sample_id}/{sample_id}_varscan2.mpileup 
             --min-coverage 10 
             --min-reads2 3 
-            --min-var-freq 0.005 
+            --min-var-freq 0.0001
             --p-value 0.1 
             --strand-filter 0 
             --output-vcf 1 > 05_variantcalling/{sample_id}/{sample_id}_varscan2_indels.vcf
@@ -822,4 +826,20 @@ processes:
           - >-
             pip install --no-cache-dir -r /Storage01/Analysis/eoneflow/service/myeloid/reference/requirements.txt && 
             python /Storage01/Analysis/eoneflow/service/myeloid/reference/script/final_batch_result.py --run-dir {run_dir}
+  
+  - name: 09_rsnyc_to_share
+    strategy: batch
+    steps:
+      - name: 09a_rsnyc_to_share
+        image: none
+        depends_on: []
+        command:
+          - sh
+          - -c
+          - >-
+            mkdir -p /Storage01/share/HEMA/ROUTINE\ ANALYSIS\ RESULT/{run_id}/ &&
+            chmod 775 /Storage01/share/HEMA/ROUTINE\ ANALYSIS\ RESULT/{run_id}/ &&
+            rsync -avz {run_dir}/02_umi_consensus/*/*umi_deduped_clipov_sorted.ba* /Storage01/share/HEMA/ROUTINE\ ANALYSIS\ RESULT/{run_id}/. &&
+            rsync -avz {run_dir}/07_final_sample_result/*/*xlsx /Storage01/share/HEMA/ROUTINE\ ANALYSIS\ RESULT/{run_id}/. &&
+            rsync -avz {run_dir}/08_final_batch_result/*xlsx /Storage01/share/HEMA/ROUTINE\ ANALYSIS\ RESULT/{run_id}/.
         

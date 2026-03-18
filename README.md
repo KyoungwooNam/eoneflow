@@ -48,6 +48,7 @@ eoneflow/
   `run_id`는 입력 CSV 파일명(확장자 제외)입니다.
 - **workflow_dag.png**: 실행 시 run 폴더에 자동 생성 (process/step DAG 시각화).
 - **버전/변경 이력**: [docs/CHANGELOG.md](docs/CHANGELOG.md)
+- **개발 문서**: [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) (아키텍처, 설정 스키마, 확장 방법)
 
 ---
 
